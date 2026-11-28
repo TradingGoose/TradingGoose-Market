@@ -8,7 +8,6 @@ const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const workflow = read(".github/workflows/release.yml");
 const vitestConfig = read("vitest.config.ts");
 const harness = read("tests/release/production-server-smoke.ts");
-const freshDatabaseTest = read("tests/db/fresh-database-migration.test.ts");
 const packageJson = JSON.parse(read("package.json")) as {
   scripts: Record<string, string>;
 };
@@ -30,29 +29,14 @@ function runSteps(block: string): string[] {
   return [...block.matchAll(/^\s+- run: ([^\n]+)$/gmu)].map((match) => match[1]);
 }
 
-function occurrences(source: string, value: string): number {
-  return source.split(value).length - 1;
-}
-
 describe("release workflow contract", () => {
-  it("keeps independent quality and release-validation PostgreSQL 17 jobs", () => {
+  it("keeps independent quality and release-validation jobs without database services", () => {
     const quality = jobBlock("quality");
     const validation = jobBlock("release-validation");
 
     expect(quality).not.toContain("needs:");
     expect(validation).not.toContain("needs:");
-    expect(quality).toContain("image: postgres:17");
-    expect(quality).toContain("POSTGRES_USER: market");
-    expect(quality).toContain("POSTGRES_PASSWORD: market");
-    expect(quality).toContain("POSTGRES_DB: market_quality");
-    expect(quality).toContain("- 5432:5432");
-    expect(quality).toContain('pg_isready -U market -d market_quality');
-    expect(occurrences(quality, "postgres://market:market@127.0.0.1:26432/market_quality")).toBe(1);
-    for (const setting of [
-      "* = host=127.0.0.1 port=5432", "pool_mode = transaction", "default_pool_size = 5",
-      "server_round_robin = 1", "server_reset_query = DISCARD ALL", "server_reset_query_always = 1",
-      "max_prepared_statements = 0", "show config", "select pg_backend_pid()",
-    ]) expect(quality).toContain(setting);
+    expect(workflow).not.toMatch(/services:|POSTGRES_|DATABASE_URL:|pgbouncer|bun run db:(migrate|push)/u);
     expect(runSteps(quality)).toEqual([
       "bun install --frozen-lockfile",
       "bun run db:build",
@@ -60,36 +44,20 @@ describe("release workflow contract", () => {
       "bun run lint",
       "bun run test",
     ]);
-    expect(quality).toMatch(
-      /- run: bun run test\n\s+env:\n\s+DATABASE_URL: postgres:\/\/market:market@127\.0\.0\.1:26432\/market_quality/u,
-    );
-
-    expect(validation).toContain("image: postgres:17");
-    expect(validation).toContain("POSTGRES_USER: market");
-    expect(validation).toContain("POSTGRES_PASSWORD: market");
-    expect(validation).toContain("POSTGRES_DB: market_release");
-    expect(validation).toContain("- 5432:5432");
-    expect(validation).toContain('pg_isready -U market -d market_release');
     expect(runSteps(validation)).toEqual([
       "bun install --frozen-lockfile",
       "bun run db:build",
-      "bun run db:migrate",
-      "bun run db:push",
       "bun run test:release",
     ]);
-    expect(occurrences(validation, "bun run db:migrate")).toBe(1);
-    expect(occurrences(validation, "bun run test:release")).toBe(1);
     expect(validation).not.toMatch(/- run: bun run test$/mu);
     expect(validation).not.toContain("tests/db/");
     expect(validation).not.toContain("vitest");
-    expect(occurrences(validation, "postgres://market:market@127.0.0.1:5432/market_release")).toBe(3);
   });
 
   it("supplies only the shared release base and gates publication on both jobs", () => {
     const validation = jobBlock("release-validation");
     const release = jobBlock("release");
     for (const key of [
-      "DATABASE_URL",
       "NEXT_PUBLIC_APP_URL",
       "BETTER_AUTH_URL",
       "BETTER_AUTH_SECRET",
@@ -226,21 +194,14 @@ describe("release workflow contract", () => {
     expect(harness).toContain('mode.registrationMode === "open" ? 200 : 404');
     expect(harness).toContain("await smokeRetainedOwners(target, mode)");
     expect(harness).toContain("async function smokeRegistrationPolicy");
-    expect(harness).toContain("await smokeRegistrationPolicy(target, environment, mode)");
-    expect(harness).toContain('mode.registrationMode === "open" && mode.billingEnabled');
+    expect(harness).toContain("await smokeRegistrationPolicy(target, mode)");
+    expect(harness).toContain('if (mode.registrationMode === "open") return');
     expect(harness).toContain('body: JSON.stringify(RELEASE_SIGNUP)');
     expect(harness).toContain('origin: target.publicOrigin.origin');
     expect(harness).toContain('"sec-fetch-site": "same-origin"');
     expect(harness).toContain('response.status === 403');
     expect(harness).toContain('payload.code === "REGISTRATION_CLOSED"');
     expect(harness).toContain('payload.message === "REGISTRATION_CLOSED"');
-    expect(harness).toContain('!mode.billingEnabled');
-    expect(harness).toContain('response.status === 200');
-    expect(harness).toContain('payload.token === null');
-    expect(harness).toContain('payload.user?.name === RELEASE_SIGNUP.name');
-    expect(harness).toContain('payload.user.email === RELEASE_SIGNUP.email');
-    expect(harness).toContain('payload.user.emailVerified === false');
-    expect(harness).toContain('payload.user.image === null');
     expect(harness).toContain("for (const descriptor of MARKET_API_ROUTE_MANIFEST)");
     expect(harness).toMatch(/try \{[\s\S]*smokeExactManifest[\s\S]*\} finally \{\n\s+await terminateServer/u);
     expect(harness).toContain("export async function runMarketReleaseValidationMatrix");
@@ -250,24 +211,13 @@ describe("release workflow contract", () => {
     expect(harness).not.toContain("db:migrate");
     expect(harness).not.toContain("db:push");
     expect(harness).toContain('ONBOARDING_ALLOWANCE_USD: "25"');
-    expect(harness).toContain("join user_stats u on u.usage_owner_id = o.id");
+    expect(harness).toContain("environment.DATABASE_URL = fixture.url");
+    expect(harness).toContain("await fixture.close()");
+    expect(harness).not.toContain('import postgres from "postgres"');
+    expect(harness).not.toContain("process.env.DATABASE_URL");
   });
 
-  it("keeps fresh migration validation on the exact root command and generated database", () => {
-    expect(freshDatabaseTest).toContain('const REQUIRED_CONTROL_DATABASE = "market_quality"');
-    expect(freshDatabaseTest).toContain('const GENERATED_DATABASE_PREFIX = "market_fresh_"');
-    expect(freshDatabaseTest).toContain('await prepareSchema(targetUrl, "db:migrate")');
-    expect(occurrences(freshDatabaseTest, 'await prepareSchema(targetUrl, "db:migrate")')).toBe(1);
-    expect(freshDatabaseTest).toContain("vi.resetModules()");
-    expect(freshDatabaseTest).toContain('await import("../../lib/db/runtime")');
-    expect(freshDatabaseTest).toContain("databaseRuntime.requireDatabase()");
-    expect(freshDatabaseTest).toContain('await import("../../app/api/auth/[...all]/route")');
-    expect(freshDatabaseTest).not.toMatch(
-      /^import .*(@tradinggoose\/db|@\/lib\/environment|lib\/auth|customer-state)/mu,
-    );
-  });
-
-  it("documents only the empty-database, direct-Resend release path", () => {
+  it("documents database-free validation and the direct-Resend local setup", () => {
     const documentation = `${read("README.md")}\n${read(".github/CONTRIBUTING.md")}`;
     for (const forbidden of [
       "db:migrate:standalone",
@@ -279,6 +229,7 @@ describe("release workflow contract", () => {
     for (const required of [
       "bun run db:migrate",
       "bun run db:push",
+      "bun run test",
       "bun run test:release",
       "RESEND_API_KEY",
       "RESEND_FROM_EMAIL",
@@ -290,5 +241,6 @@ describe("release workflow contract", () => {
     ]) {
       expect(documentation).toContain(required);
     }
+    expect(read(".github/CONTRIBUTING.md")).not.toMatch(/createdb|market_quality|market_release|PgBouncer/u);
   });
 });

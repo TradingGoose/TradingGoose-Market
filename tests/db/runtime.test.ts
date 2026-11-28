@@ -19,7 +19,7 @@ describe("database runtime composition", () => {
 
   it("constructs an unprepared Postgres.js client with the existing timeouts", async () => {
     const { createMarketDatabase } = await vi.importActual<typeof import("@tradinggoose/db")>("@tradinggoose/db");
-    const client = createMarketDatabase("postgresql://market@127.0.0.1/market_quality").$client;
+    const client = createMarketDatabase("postgresql://market@127.0.0.1/market_test").$client;
     expect(client.options).toMatchObject({ prepare: false, idle_timeout: 20, connect_timeout: 10 });
     await client.end();
   });
