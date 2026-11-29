@@ -48,39 +48,37 @@ Stripe variables are required only by the enabled or explicitly synchronized bil
 
 ## Validation
 
-The quality checks use the `market_quality` control database.
+The quality checks run without a PostgreSQL server or `DATABASE_URL`.
 
 ```bash
 bun install --frozen-lockfile
 bun run db:build
 bun run type-check
 bun run lint
-DATABASE_URL=postgres://market:market@127.0.0.1:26432/market_quality bun run test
+bun run test
 ```
 
-The ordinary test suite expects `DATABASE_URL` to target the dedicated
-`market_quality` control database through the quality workflow’s transaction-mode
-PgBouncer on port 26432. Enable wildcard database routing so the same listener
-serves the generated child databases. The database tests create, migrate, inspect,
-and drop only uniquely named child databases.
+Tests use module mocks and the existing PostgreSQL protocol fixture. The fixture
+exercises the installed drivers over a local TCP connection without a PostgreSQL
+process, SQL engine, or database creation.
 
-The local release check uses the workflow's base environment and starts with a separate, empty `market_release` database. [Release workflow](workflows/release.yml)
+The local release check uses the same base environment as the
+[release workflow](workflows/release.yml). It supplies its own protocol fixture URL
+and requires no database setup or migrations.
 
 ```bash
 (
   set -e
-  createdb -h 127.0.0.1 -p 5432 -U market market_release
-  export DATABASE_URL=postgres://market:market@127.0.0.1:5432/market_release
   export NEXT_PUBLIC_APP_URL=https://market.example.test:3000 BETTER_AUTH_URL=https://market.example.test:3000
-  bun run db:migrate
-  bun run db:push
   bun run test:release
 )
 ```
 
-The harness uses that schema for all four production builds. After open signup with billing disabled,
-it reads the persisted personal owner, stats row, and PAYG subscription directly from PostgreSQL.
-It verifies the configured $25 grant and spending limit, zero usage, default email preferences, and no Stripe binding.
+The harness builds and starts all four registration/billing modes, checks routes,
+public origins, closed registration, and health recovery against the protocol
+fixture. Customer initialization remains covered by mocked lifecycle tests.
+Validation does not execute migrations or verify PostgreSQL constraints, cascades,
+or row locking against a real server.
 
 ## Ground Rules
 

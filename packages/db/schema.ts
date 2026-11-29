@@ -602,7 +602,7 @@ export const timeZones = pgTable(
   "time_zones",
   {
     id: text("id")
-      .primaryKey()
+      .notNull()
       .default(sql`'TG_TZ_' || upper(substr(md5(random()::text), 1, 6))`),
     name: text("name").notNull(),
     offset: text("offset").notNull(),
@@ -611,6 +611,7 @@ export const timeZones = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
+    pk: primaryKey({ columns: [table.id], name: "time_zones_pkey" }),
     idPattern: check("time_zones_id_pattern", sql`${table.id} ~ '^TG_TZ_[0-9A-F]{6}$'`),
     uniqueNameIdx: uniqueIndex("time_zones_name_idx").on(table.name)
   })
@@ -620,7 +621,7 @@ export const countries = pgTable(
   "countries",
   {
     id: text("id")
-      .primaryKey()
+      .notNull()
       .default(sql`'TG_CTRY_' || upper(substr(md5(random()::text), 1, 6))`),
     code: text("code").notNull(),
     name: text("name").notNull(),
@@ -629,6 +630,7 @@ export const countries = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
+    pk: primaryKey({ columns: [table.id], name: "countries_pkey" }),
     idPattern: check("countries_id_pattern", sql`${table.id} ~ '^TG_CTRY_[0-9A-F]{6}$'`),
     codePattern: check("countries_code_pattern", sql`${table.code} ~ '^[A-Z]{2}$'`),
     uniqueCodeIdx: uniqueIndex("countries_code_idx").on(table.code),
@@ -640,7 +642,7 @@ export const currencies = pgTable(
   "currencies",
   {
     id: text("id")
-      .primaryKey()
+      .notNull()
       .default(sql`'TG_CURR_' || upper(substr(md5(random()::text), 1, 6))`),
     code: text("code").notNull(),
     name: text("name").notNull(),
@@ -649,6 +651,7 @@ export const currencies = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
+    pk: primaryKey({ columns: [table.id], name: "currencies_pkey" }),
     // Allow alphanumeric currency codes up to 16 chars
     codePattern: check("currencies_code_pattern", sql`${table.code} ~ '^[A-Z0-9]{1,16}$'`),
     uniqueCodeIdx: uniqueIndex("currencies_code_idx").on(table.code),
@@ -709,7 +712,7 @@ export const cities = pgTable(
   "cities",
   {
     id: text("id")
-      .primaryKey()
+      .notNull()
       .default(sql`'TG_CITY_' || upper(substr(md5(random()::text), 1, 6))`),
     countryId: text("country_id")
       .notNull()
@@ -720,6 +723,7 @@ export const cities = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
+    pk: primaryKey({ columns: [table.id], name: "cities_pkey" }),
     idPattern: check("cities_id_pattern", sql`${table.id} ~ '^TG_CITY_[0-9A-F]{6}$'`),
     uniqueCountryCityIdx: uniqueIndex("cities_country_code_name_idx").on(table.countryId, table.name)
   })
@@ -729,7 +733,7 @@ export const markets = pgTable(
   "markets",
   {
     id: text("id")
-      .primaryKey()
+      .notNull()
       .default(sql`'TG_MKT_' || upper(substr(md5(random()::text), 1, 6))`),
     name: text("name").notNull(),
     code: text("code").notNull().unique(),
@@ -742,6 +746,7 @@ export const markets = pgTable(
     url: text("url")
   },
   (table) => ({
+    pk: primaryKey({ columns: [table.id], name: "markets_pkey" }),
     idPattern: check("markets_id_pattern", sql`${table.id} ~ '^TG_MKT_[0-9A-F]{6}$'`),
     codePattern: check("markets_code_pattern", sql`${table.code} ~ '^[A-Z0-9]{1,16}$'`),
     uniqueCodeIdx: uniqueIndex("markets_code_idx").on(table.code),
@@ -754,7 +759,7 @@ export const exchanges = pgTable(
   "exchanges",
   {
     id: text("id")
-      .primaryKey()
+      .notNull()
       .default(sql`'TG_EXCH_' || upper(substr(md5(random()::text), 1, 6))`),
     mic: text("mic").notNull(),
     name: text("name"),
@@ -771,6 +776,7 @@ export const exchanges = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
+    pk: primaryKey({ columns: [table.id], name: "exchanges_pkey" }),
     idPattern: check("exchanges_id_pattern", sql`${table.id} ~ '^TG_EXCH_[0-9A-F]{6}$'`),
     micIdx: uniqueIndex("exchanges_exch_idx").on(table.mic),
     countryIdIdx: index("exchanges_country_id_idx").on(table.countryId),
@@ -819,7 +825,7 @@ export const listings = pgTable(
   "listings",
   {
     id: text("id")
-      .primaryKey()
+      .notNull()
       .default(sql`'TG_LSTG_' || upper(substr(md5(random()::text), 1, 6))`),
     base: text("base").notNull(), // ticker/root/base leg (e.g., AAPL, GBP, BTC)
     quote: text("quote").references(() => currencies.id, { onDelete: "set null" }), // reference to currencies.id (quote currency/trading currency)
@@ -836,6 +842,7 @@ export const listings = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
+    pk: primaryKey({ columns: [table.id], name: "listings_pkey" }),
     idPattern: check("listings_id_pattern", sql`${table.id} ~ '^TG_LSTG_[0-9A-Fa-f]{6}$'`),
     listingUniqueIdx: uniqueIndex("listings_base_quote_primary_exch_idx").on(
       table.base,

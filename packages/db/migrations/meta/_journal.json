@@ -57,6 +57,13 @@
       "when": 1792474476396,
       "tag": "0007_market_user_system",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795907921404,
+      "tag": "0008_giant_hannibal_king",
+      "breakpoints": true
     }
   ]
 }

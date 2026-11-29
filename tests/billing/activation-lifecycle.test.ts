@@ -1,9 +1,25 @@
 import type { MarketTransaction } from "@tradinggoose/db";
+import { marketApiKeys, marketApiUsageCompletion, marketApiUsageEvent, subscription, user, userStats } from "@tradinggoose/db/schema";
+import { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { decimalUsdToNanoUsd, nanoUsdToDecimalUsd } from "@/lib/billing/money";
+import { handleMarketSubscriptionDeleted } from "@/lib/billing/webhooks/subscription";
+import { handleKeyedMarketRoute } from "@/lib/market-api/core/access";
+import { resolveKeyedMarketRoute } from "@/lib/market-api/core/manifest";
+import { usageStripeFixture } from "./stripe-usage-fixture";
+
+const initialStats = vi.hoisted(() => ({
+  id: "stats_1", usageOwnerId: "owner_1", userId: "user_1", billingReferenceId: "user_1",
+  grantedOnboardingAllowanceUsd: "25", customUsageLimit: "25", currentPeriodCost: "7", currentPeriodRequestQuantity: "7",
+  billedOverageThisPeriod: "0", lastPeriodCost: "0", totalCost: "0", totalRequestQuantity: "0",
+}));
 
 const state = vi.hoisted(() => ({
-  stats: { grantedOnboardingAllowanceUsd: "25", customUsageLimit: "25", currentPeriodCost: "7", currentPeriodRequestQuantity: "7" },
+  stats: { ...initialStats },
+  events: [] as Array<typeof marketApiUsageEvent.$inferInsert>,
+  readCost: "1",
   local: null as Record<string, unknown> | null,
   userCustomerId: "cus_market",
   paymentMethodId: "pm_market" as string | null,
@@ -23,7 +39,8 @@ const state = vi.hoisted(() => ({
   beforeTransaction: null as null | ((transactionNumber: number) => void),
 }));
 
-vi.mock("@/lib/db/locks", () => ({
+vi.mock("@/lib/db/locks", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/db/locks")>(),
   withBillingSubjectLock: async (_userId: string, callback: (database: unknown) => Promise<unknown>) => {
     const prior = state.lockTail;
     let release!: () => void;
@@ -39,9 +56,15 @@ vi.mock("@/lib/db/locks", () => ({
 
 vi.mock("@/lib/environment", () => ({
   getMarketRuntimeConfig: () => ({
-    billing: { enabled: true, stripePriceId: state.priceId },
+    billing: { enabled: true, stripePriceId: state.priceId, onboardingAllowanceUsd: "25", invoiceThresholdUsd: "100",
+      usdPer1000Reads: String(Number(state.readCost) * 1000), requestNanoUsd: decimalUsdToNanoUsd(state.readCost) },
   }),
 }));
+
+vi.mock("@/lib/db/runtime", () => ({ requireDatabase: () => ({ ...transactionFixture(), transaction: state.transaction }) }));
+vi.mock("@/lib/unkey/runtime", () => ({ getMarketKeyProvider: () => ({
+  verifyKey: async () => ({ valid: true, code: "VALID", keyId: "key_1", permissions: ["market.public"], ratelimits: [] }),
+}) }));
 
 vi.mock("@/lib/billing/customer-state", () => ({
   ensureMarketCustomerState: state.ensureCustomerState,
@@ -64,7 +87,9 @@ import {
 } from "../../lib/billing/subscription";
 
 beforeEach(() => {
-  Object.assign(state.stats, { grantedOnboardingAllowanceUsd: "25", currentPeriodCost: "7", currentPeriodRequestQuantity: "7" });
+  state.stats = { ...initialStats };
+  state.readCost = "1";
+  state.events.length = 0;
   state.local = localSubscription();
   state.userCustomerId = "cus_market";
   state.paymentMethodId = "pm_market";
@@ -96,6 +121,56 @@ beforeEach(() => {
 });
 
 describe("PAYG activation lifecycle", () => {
+  it("charges only paid reads and debits new free usage once across reactivations", async () => {
+    Object.assign(state.stats, { currentPeriodCost: "0", currentPeriodRequestQuantity: "0" });
+    const stripe = usageStripeFixture();
+    state.list.mockImplementation(() => [...state.providers.values()]);
+    state.create.mockImplementation(async () => {
+      const provider = { ...providerSubscription(), id: `sub_${state.providers.size + 1}` };
+      state.providers.set(provider.id, provider);
+      return provider;
+    });
+    const activate = () => activateMarketPayg("user_1");
+    const cancel = async (id: string) => {
+      const provider = state.providers.get(id)!;
+      Object.assign(provider, { status: "canceled", default_payment_method: "pm_market" });
+      await handleMarketSubscriptionDeleted(stripe.client, provider as unknown as Stripe.Subscription);
+      expect(state.local?.stripeSubscriptionId).toBeNull();
+    };
+    const read = async (cost: string) => {
+      state.readCost = cost;
+      const request = new Request("https://market.test/api/search/countries?version=v1", { headers: { "x-api-key": "test" } });
+      const response = await handleKeyedMarketRoute(request, resolveKeyedMarketRoute("/api/search/countries")!, async () => Response.json({}));
+      expect(response.status).toBe(200);
+    };
+    const balance = (grant: string, used: string, last: string) => {
+      expect(state.stats).toMatchObject({ grantedOnboardingAllowanceUsd: grant, customUsageLimit: "25", currentPeriodCost: used, lastPeriodCost: last });
+    };
+
+    await read("7");
+    balance("25", "7", "0");
+    const first = await activate();
+    balance("18", "0", "7");
+    await read("4");
+    await cancel(first.stripeSubscriptionId!);
+    balance("18", "7", "4");
+    expect(stripe.charges).toEqual([400]);
+    const immediate = await activate();
+    balance("18", "0", "4");
+    await cancel(immediate.stripeSubscriptionId!);
+    await read("3");
+    balance("18", "10", "4");
+    const next = await activate();
+    balance("15", "0", "3");
+    await cancel(next.stripeSubscriptionId!);
+    await activate();
+    balance("15", "0", "3");
+    expect(stripe.charges).toEqual([400]);
+    expect(state.events.map(event => [event.stripeSubscriptionId, event.billableCostUsd])).toEqual([
+      [null, "7"], [first.stripeSubscriptionId, "4"], [null, "3"],
+    ]);
+  });
+
   it("validates the configured Price before provisioning a Stripe Customer", async () => {
     const incompatible = new Error("Configured Market PAYG Stripe Price is incompatible");
     state.validatePrice.mockRejectedValueOnce(incompatible);
@@ -598,33 +673,55 @@ function deferred() {
 }
 
 function transactionFixture() {
-  const lockedRows = (joined: boolean) => {
-    if (!state.local) return [];
-    return joined
-      ? [{ subscription: state.local, stats: state.stats, stripeCustomerId: state.userCustomerId }]
-      : [state.local];
-  };
-  const selectionChain = (joined: boolean) => ({
-    innerJoin: () => selectionChain(true),
-    where: () => ({
-      for: () => ({ limit: async () => lockedRows(joined) }),
-    }),
-  });
+  const owner = { id: "owner_1", userId: "user_1" };
+  const key = { id: "key_1", unkeyKeyId: "key_1", keyClass: "public", userId: owner.userId, usageOwnerId: owner.id };
+  function select(selection?: Record<string, unknown>) {
+    return { from(table: unknown) {
+      const rows = () => {
+        if (table === marketApiKeys) return selection?.key ? [{ key, owner, activeUserId: owner.userId, emailVerified: true }] : [key];
+        if (table === subscription) {
+          if (!state.local) return [];
+          return selection?.subscription
+            ? [{ subscription: state.local, stats: state.stats, stripeCustomerId: state.userCustomerId, customerId: state.userCustomerId }]
+            : [state.local];
+        }
+        if (table === userStats) return selection?.owner ? [{ stats: state.stats, owner }] : [state.stats];
+        if (table === user) return [{ id: owner.userId, stripeCustomerId: state.userCustomerId }];
+        throw new Error("Unexpected lifecycle select");
+      };
+      const query = { innerJoin: () => query, where: () => query, for: () => query, limit: async () => rows() };
+      return query;
+    } };
+  }
 
   return {
     execute: async () => [{ now: new Date().toISOString(), replayable: true }],
-    select: () => ({
-      from: () => ({
-        where: selectionChain(false).where,
-        innerJoin: () => selectionChain(true),
-      }),
+    transaction: state.transaction,
+    select,
+    insert: (table: unknown) => ({
+      values: (event: typeof marketApiUsageEvent.$inferInsert) => {
+        if (table === marketApiUsageEvent) { state.events.push(event); return; }
+        if (table === marketApiUsageCompletion) return { onConflictDoNothing: () => ({ returning: async () => [event] }) };
+        throw new Error("Unexpected lifecycle insert");
+      },
     }),
-    update: () => ({
+    update: (table: unknown) => ({
       set: (values: Record<string, unknown>) => ({
         where: () => ({
-          then(resolve: () => void) { Object.assign(state.stats, values); resolve(); },
+          then(resolve: () => void) {
+            if (table === userStats) {
+              const stats: Record<string, unknown> = state.stats;
+              for (const [field, value] of Object.entries(values)) {
+                if (value instanceof SQL) {
+                  const [increment = "1"] = new PgDialect().sqlToQuery(value).params;
+                  stats[field] = nanoUsdToDecimalUsd(decimalUsdToNanoUsd(String(stats[field])) + decimalUsdToNanoUsd(String(increment)));
+                } else stats[field] = value;
+              }
+            }
+            resolve();
+          },
           returning: async (selection?: unknown) => {
-            if (!state.local) return [];
+            if (!state.local || table !== subscription) return [];
             Object.assign(state.local, values);
             return selection ? [{ id: state.local.id }] : [{ ...state.local }];
           },

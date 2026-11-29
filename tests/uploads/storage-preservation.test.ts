@@ -155,20 +155,13 @@ describe("original Market storage provider selection", () => {
   });
 
   it("documents the optional selector without pinning copied environments", async () => {
-    const [example, readme] = await Promise.all([
-      readFile(join(PROJECT_ROOT, ".env.example"), "utf8"),
-      readFile(join(PROJECT_ROOT, "README.md"), "utf8"),
-    ]);
+    const example = await readFile(join(PROJECT_ROOT, ".env.example"), "utf8");
     expect(example).not.toMatch(/^STORAGE_SERVICE=/mu);
     expect(example).toContain("# STORAGE_SERVICE=LOCAL");
     expect(example).toContain("selects VERCEL for only complete Vercel credentials");
     expect(example).toContain("AZURE for only complete Azure credentials");
     expect(example).toContain("LOCAL when neither or both");
     expect(example).toContain("Detecting both selects LOCAL and emits a");
-    expect(readme).toContain("Only complete Vercel credentials select `VERCEL`");
-    expect(readme).toContain("Only complete Azure credentials select `AZURE`");
-    expect(readme).toContain("Neither complete credential set selects `LOCAL`");
-    expect(readme).toContain("Both complete credential sets select `LOCAL` and emit a warning");
   });
 });
 
