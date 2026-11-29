@@ -12,6 +12,7 @@ import {
   type MarketRouteDescriptor,
 } from "../../lib/market-api/core/manifest";
 import { createPostgresProtocolFixture, type PostgresFixtureQuery } from "../helpers/postgres-protocol";
+import { createSignupFixture } from "./signup-fixture";
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const NEXT_BUILD_DIRECTORY = resolve(PROJECT_ROOT, ".next");
@@ -464,8 +465,9 @@ async function smokeRetainedOwners(
 async function smokeRegistrationPolicy(
   target: SmokeTarget,
   mode: (typeof MARKET_RELEASE_MODES)[number],
+  signup: ReturnType<typeof createSignupFixture>,
 ): Promise<void> {
-  if (mode.registrationMode === "open") return;
+  if (mode.registrationMode === "open" && mode.billingEnabled) return;
 
   const response = await request(target, "/api/auth/sign-up/email", "POST", {
     body: JSON.stringify(RELEASE_SIGNUP),
@@ -476,6 +478,15 @@ async function smokeRegistrationPolicy(
     },
   });
 
+  if (mode.registrationMode === "open") {
+    invariant(response.status === 200, `Open registration returned ${response.status}.`);
+    const { token, user } = await response.json();
+    invariant(typeof user?.id === "string" && user.id.length > 0, "Open registration returned no user ID.");
+    deepStrictEqual({ token, name: user.name, email: user.email, verified: user.emailVerified, image: user.image },
+      { token: null, name: RELEASE_SIGNUP.name, email: RELEASE_SIGNUP.email, verified: false, image: null });
+    signup.assertProvisioned(user.id);
+    return;
+  }
   invariant(response.status === 403, `Closed registration returned ${response.status}.`);
   const payload = (await response.json()) as { code?: unknown; message?: unknown };
   invariant(
@@ -572,6 +583,7 @@ async function runMode(
   target: SmokeTarget,
   environment: NodeJS.ProcessEnv,
   mode: (typeof MARKET_RELEASE_MODES)[number],
+  signup: ReturnType<typeof createSignupFixture>,
 ): Promise<void> {
   await rm(NEXT_BUILD_DIRECTORY, { recursive: true, force: true, maxRetries: 3 });
   const label = `${mode.registrationMode}/${mode.billingEnabled ? "billing-enabled" : "billing-disabled"}`;
@@ -580,12 +592,13 @@ async function runMode(
   const server = startProductionServer(environment, target.serverOrigin);
   try {
     await waitForReadiness(target, server);
+    await smokeRegistrationPolicy(target, mode, signup);
     await smokeCanonicalRedirect(target);
     await smokeExactManifest(target);
     await smokeAllowedOwners(target);
     await smokeRetainedOwners(target, mode);
-    await smokeRegistrationPolicy(target, mode);
     await smokeRemovedOwners(target);
+    console.log(`Release smoke passed (${label}).`);
   } finally {
     await terminateServer(server);
   }
@@ -600,20 +613,18 @@ export async function runMarketReleaseValidationMatrix(startupRecoveryOnly = fal
   const port = Number(serverOrigin.port);
   invariant(Number.isSafeInteger(port) && port > 0, "Release validation port is invalid.");
   const target = { publicOrigin, serverOrigin };
-  // Closed signup checks the email inside a transaction before the policy hook.
+  const signup = createSignupFixture();
   const fixture = await createPostgresProtocolFixture(
     (query) => isHealthProbe(query) || query.sql.includes("from pg_catalog.pg_type") ||
-      /^\s*(?:begin|rollback)\s*$/iu.test(query.sql) ||
-      query.sql.includes('from "user" where "user"."email" = $1') ||
       /^SELECT\b[\s\S]*\bFROM cities\b/u.test(query.sql.trim())
       ? { rows: [] }
-      : { error: "Unexpected release smoke query" },
+      : signup.respond(query),
   );
   try {
     for (const mode of MARKET_RELEASE_MODES) {
       const environment = createModeEnvironment(base, mode);
       environment.DATABASE_URL = fixture.url;
-      if (!startupRecoveryOnly) await runMode(target, environment, mode);
+      if (!startupRecoveryOnly) await runMode(target, environment, mode, signup);
       if (mode.registrationMode === "close" && !mode.billingEnabled) {
         await smokeStartupRecovery(target, environment);
       }

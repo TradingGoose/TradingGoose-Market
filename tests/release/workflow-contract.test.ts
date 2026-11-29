@@ -194,8 +194,9 @@ describe("release workflow contract", () => {
     expect(harness).toContain('mode.registrationMode === "open" ? 200 : 404');
     expect(harness).toContain("await smokeRetainedOwners(target, mode)");
     expect(harness).toContain("async function smokeRegistrationPolicy");
-    expect(harness).toContain("await smokeRegistrationPolicy(target, mode)");
-    expect(harness).toContain('if (mode.registrationMode === "open") return');
+    expect(harness).toContain("await smokeRegistrationPolicy(target, mode, signup)");
+    expect(harness).toContain('if (mode.registrationMode === "open" && mode.billingEnabled) return');
+    expect(harness).toContain("signup.assertProvisioned(user.id)");
     expect(harness).toContain('body: JSON.stringify(RELEASE_SIGNUP)');
     expect(harness).toContain('origin: target.publicOrigin.origin');
     expect(harness).toContain('"sec-fetch-site": "same-origin"');
@@ -206,7 +207,7 @@ describe("release workflow contract", () => {
     expect(harness).toMatch(/try \{[\s\S]*smokeExactManifest[\s\S]*\} finally \{\n\s+await terminateServer/u);
     expect(harness).toContain("export async function runMarketReleaseValidationMatrix");
     expect(harness).toContain('runMarketReleaseValidationMatrix(process.argv.includes("--startup-recovery"))');
-    expect(harness).toContain("if (!startupRecoveryOnly) await runMode(target, environment, mode)");
+    expect(harness).toContain("if (!startupRecoveryOnly) await runMode(target, environment, mode, signup)");
     expect(harness).toMatch(/if \(mode\.registrationMode === "close" && !mode\.billingEnabled\) \{\s+await smokeStartupRecovery\(target, environment\)/u);
     expect(harness).not.toContain("db:migrate");
     expect(harness).not.toContain("db:push");
