@@ -1,17 +1,3 @@
-ALTER TABLE "cities" DROP CONSTRAINT "cities_pkey";--> statement-breakpoint
-ALTER TABLE "countries" DROP CONSTRAINT "countries_pkey";--> statement-breakpoint
-ALTER TABLE "currencies" DROP CONSTRAINT "currencies_pkey";--> statement-breakpoint
-ALTER TABLE "exchanges" DROP CONSTRAINT "exchanges_pkey";--> statement-breakpoint
-ALTER TABLE "listings" DROP CONSTRAINT "listings_pkey";--> statement-breakpoint
-ALTER TABLE "markets" DROP CONSTRAINT "markets_pkey";--> statement-breakpoint
-ALTER TABLE "time_zones" DROP CONSTRAINT "time_zones_pkey";--> statement-breakpoint
-ALTER TABLE "cities" ADD PRIMARY KEY ("id");--> statement-breakpoint
-ALTER TABLE "countries" ADD PRIMARY KEY ("id");--> statement-breakpoint
-ALTER TABLE "currencies" ADD PRIMARY KEY ("id");--> statement-breakpoint
-ALTER TABLE "exchanges" ADD PRIMARY KEY ("id");--> statement-breakpoint
-ALTER TABLE "listings" ADD PRIMARY KEY ("id");--> statement-breakpoint
-ALTER TABLE "markets" ADD PRIMARY KEY ("id");--> statement-breakpoint
-ALTER TABLE "time_zones" ADD PRIMARY KEY ("id");--> statement-breakpoint
 ALTER TABLE "market_api_usage_events" ADD COLUMN "stripe_subscription_id" text;--> statement-breakpoint
 ALTER TABLE "user_stats" ADD COLUMN "granted_onboarding_allowance_usd" numeric DEFAULT '0' NOT NULL;--> statement-breakpoint
 ALTER TABLE "user_stats" ADD COLUMN "custom_usage_limit" numeric;--> statement-breakpoint

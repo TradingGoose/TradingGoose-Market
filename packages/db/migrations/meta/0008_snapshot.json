@@ -1,5 +1,5 @@
 {
-  "id": "526d79ff-bb23-4fc7-8821-46df70290bee",
+  "id": "2a7f5ee7-a0ef-4eb0-a979-03483dba13f0",
   "prevId": "c81ffd0e-b7b5-4c61-a00c-1d3ffa8a0ac8",
   "version": "7",
   "dialect": "postgresql",
@@ -215,7 +215,7 @@
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "default": "'TG_CITY_' || upper(substr(md5(random()::text), 1, 6))"
         },
@@ -296,7 +296,14 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "cities_pkey": {
+          "name": "cities_pkey",
+          "columns": [
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
@@ -314,7 +321,7 @@
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "default": "'TG_CTRY_' || upper(substr(md5(random()::text), 1, 6))"
         },
@@ -384,7 +391,14 @@
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "countries_pkey": {
+          "name": "countries_pkey",
+          "columns": [
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
@@ -560,7 +574,7 @@
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "default": "'TG_CURR_' || upper(substr(md5(random()::text), 1, 6))"
         },
@@ -630,7 +644,14 @@
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "currencies_pkey": {
+          "name": "currencies_pkey",
+          "columns": [
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
@@ -648,7 +669,7 @@
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "default": "'TG_EXCH_' || upper(substr(md5(random()::text), 1, 6))"
         },
@@ -835,7 +856,14 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "exchanges_pkey": {
+          "name": "exchanges_pkey",
+          "columns": [
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
@@ -853,7 +881,7 @@
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "default": "'TG_LSTG_' || upper(substr(md5(random()::text), 1, 6))"
         },
@@ -1097,7 +1125,14 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "listings_pkey": {
+          "name": "listings_pkey",
+          "columns": [
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
@@ -2184,7 +2219,7 @@
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "default": "'TG_MKT_' || upper(substr(md5(random()::text), 1, 6))"
         },
@@ -2313,7 +2348,14 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "markets_pkey": {
+          "name": "markets_pkey",
+          "columns": [
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {
         "markets_code_unique": {
           "name": "markets_code_unique",
@@ -2743,7 +2785,7 @@
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "default": "'TG_TZ_' || upper(substr(md5(random()::text), 1, 6))"
         },
@@ -2798,7 +2840,14 @@
         }
       },
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "time_zones_pkey": {
+          "name": "time_zones_pkey",
+          "columns": [
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
