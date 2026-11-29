@@ -46,12 +46,11 @@ If you want the full background, see:
 ## Core Capabilities
 
 - Canonical management of market reference data.
-- Versioned public API at `/api/search`, `/api/get`, and `/api/update`, with short-path rewrites for `/search` and `/update`.
-- Admin UI for browse, create, edit, export, and upload flows across every entity type.
-- Team management and invitation-based signup flows for admin and collaborators.
-- API key support with per-key rate limiting and usage reporting back to TradingGoose Studio.
+- Versioned API for public market data reads and private rank updates.
+- Admin UI for browsing, creating, editing, and exporting market data.
+- Customer signup and operator-granted admin access.
+- Unkey API keys with usage tracking and optional spending limits for public keys.
 - Icon upload support with local filesystem, Vercel Blob, or Azure Blob storage.
-- Optional plugin injection through `MARKET_PLUGIN_MODULES`.
 
 ## Tech Stack
 
@@ -60,10 +59,10 @@ If you want the full background, see:
 | Runtime | Bun |
 | Framework | Next.js (App Router) |
 | Database | PostgreSQL + Drizzle ORM |
-| Auth | Better Auth + HMAC-signed API keys |
+| Auth | Better Auth + Unkey API keys |
 | UI | Radix UI, shadcn/ui, Tailwind CSS, TanStack Table |
 | Storage | Local filesystem, Vercel Blob, or Azure Blob |
-| Integrations | Redis, Resend, TradingGoose Studio billing hooks |
+| Integrations | Redis, Resend, Stripe PAYG billing |
 | Language | TypeScript |
 
 ## Quick Start
@@ -88,21 +87,23 @@ If you want the full background, see:
    bun install
    ```
 
-3. Start PostgreSQL. Example:
+3. Start PostgreSQL with an empty Market database.
 
    ```bash
    docker run -d --name tradinggoose-market-db -p 5432:5432 \
      -e POSTGRES_PASSWORD=password \
-     -e POSTGRES_DB=tradinggoose \
+     -e POSTGRES_DB=tradinggoose_market \
      postgres:17
    ```
 
 4. Fill in the required values in `.env`.
 
-5. Run migrations.
+5. Build the database package, run migrations, and apply the current schema.
 
    ```bash
+   bun run db:build
    bun run db:migrate
+   bun run db:push
    ```
 
 6. Start the app.
@@ -111,50 +112,37 @@ If you want the full background, see:
    bun run dev
    ```
 
-7. Open `http://localhost:3000/admin`.
+7. With `REGISTRATION_MODE=open`, create a customer account at `http://localhost:3000/signup`. Verify your email if verification is enabled.
 
-The first user to sign up becomes an admin. After that, sign-up is restricted to invited users.
+A database operator grants admin access with `bun run admin:manage add --user-id <user-id>`. That user can then open `http://localhost:3000/admin`.
 
 ### Environment
 
 Required for a normal local setup:
 
-- `DATABASE_URL` - used by Drizzle Kit migrations and as the runtime fallback connection string.
-- `BETTER_AUTH_SECRET` - auth and session secret.
-- `BETTER_AUTH_URL` - auth base URL.
-- `NEXT_PUBLIC_APP_URL` - public app URL used for auth redirects and generated links.
-- `INTERNAL_API_SECRET` - HMAC pepper and internal API secret.
-- `REDIS_URL` - Redis connection string for response cache and free-tier rate limiting.
+- `DATABASE_URL` - PostgreSQL connection URL for the app and migrations.
+- `NEXT_PUBLIC_APP_URL` and `BETTER_AUTH_URL` - use the same origin for the app and auth. Production requires HTTPS.
+- `BETTER_AUTH_SECRET` - auth and session secret. For production, generate 64 lowercase hexadecimal characters with `openssl rand -hex 32`.
+- `REGISTRATION_MODE` - `open` allows new signups and `close` disables them.
+- `RESEND_API_KEY` - server-side key for email delivery.
+- `BILLING_ENABLED` - `true` or `false`. Both modes require `PAYG_USD_PER_1000_READS`, a positive USD rate per 1,000 reads with up to six decimal places.
+- `UNKEY_API_ID` - the API ID (`api_...`) from the Market keyspace settings.
+- `UNKEY_ROOT_KEY` - server-side root key with keyspace read and key read, create, update, delete, and verify permissions.
 
 Optional or integration-specific:
 
-- Runtime DB tuning: `DATABASE_POOL_URL`, `DATABASE_POOL_MAX`.
-- Free-tier tuning: `MARKET_FREE_TIER_*`.
-- Rank update access: `MARKET_RANK_UPDATE_ACCESS_MODE` (`authenticated` or `service`).
-- Email delivery: `RESEND_API_KEY`, optional `FROM_EMAIL_ADDRESS`.
-- TradingGoose Studio billing integration: `OFFICIAL_TG_URL`.
-- Storage and plugins: `STORAGE_SERVICE`, cloud storage credentials, `MARKET_PLUGIN_MODULES`, `MARKET_PLUGIN_SOURCES`.
-
-If you use `DATABASE_POOL_URL` at runtime, keep `DATABASE_URL` set for migrations.
+- `EMAIL_VERIFICATION_ENABLED` - set to `true` to require email verification at signup. Defaults to `false`.
+- `EMAIL_DOMAIN` - defaults to `tradinggoose.ai`. Mail comes from `noreply@<EMAIL_DOMAIN>` unless you set `RESEND_FROM_EMAIL` to a complete sender on a verified domain.
+- `RESEND_AUDIENCE_ID` - Resend audience for verified contacts.
+- `ONBOARDING_ALLOWANCE_USD` - one-time personal signup grant and initial spending limit. Accepts a non-negative USD amount with up to nine decimal places and defaults to `0`.
+- `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PAYG_STRIPE_PRICE_ID` - set all three for billing or webhook synchronization. With billing disabled, you can also omit all three or use the secret key alone for customer provisioning.
+- `PAYG_INVOICE_THRESHOLD_USD` - positive USD amount at which to invoice usage. Required when billing is enabled.
+- `ANONYMOUS_RATE_LIMIT` and `ANONYMOUS_RATE_LIMIT_DURATION_SECONDS` - set both to positive integers and set `UNKEY_ANONYMOUS_NAMESPACE_ID` to enable the anonymous limiter. The root key needs limit permission on that namespace.
+- `REDIS_URL` - Redis connection string for the response cache.
 
 ### Storage
 
-If `STORAGE_SERVICE` is not set, the app auto-detects storage from the configured credentials and falls back to local storage when no cloud provider is configured.
-
-## Plugins
-
-TradingGoose Market can inject private or local plugins at install time without committing their dependencies.
-
-Example:
-
-```bash
-MARKET_PLUGIN_MODULES=@your-org/your-plugin
-MARKET_PLUGIN_SOURCES={"@your-org/your-plugin":"file:../your-plugin"}
-bun run install:with-plugins
-bun run dev
-```
-
-`bun run install:with-plugins` writes the generated plugin loader, installs the requested modules, and restores `package.json` afterward. Restart the dev server after rerunning it so the generated loader is picked up.
+Set `STORAGE_SERVICE` to `LOCAL`, `VERCEL`, or `AZURE` to select a provider. Vercel uses `BLOB_READ_WRITE_TOKEN`. Azure uses `AZURE_STORAGE_CONTAINER_NAME` with either `AZURE_CONNECTION_STRING` or both `AZURE_ACCOUNT_NAME` and `AZURE_ACCOUNT_KEY`. If you omit `STORAGE_SERVICE`, the app selects the sole cloud provider with complete credentials. It uses local storage when both or neither are configured.
 
 ## Project Layout
 
@@ -165,69 +153,67 @@ app/
   api/              Auth, health, search, get, update, uploads, and export routes
 lib/
   auth/             Better Auth server and client config
-  db/               Database client utilities and status checks
+  db/               Database client and transaction locks
   market-api/       API auth, rate limiting, billing, and versioned handlers
   ui/               Shared UI utilities
 packages/
   db/               Drizzle schema, client, and migrations package
 uploads/            Storage abstraction for local, Vercel Blob, and Azure Blob
-scripts/            Install-time plugin injector
+scripts/            Operator CLI for managing admin access
 ```
 
 ## API
 
-The public API is available through `/api/search`, `/api/get`, and `/api/update`. The shorter `/search` and `/update` paths are rewritten to the same handlers.
+Each Search, Get, and Update request requires exactly one `version=v1` query parameter.
 
-Authenticated requests are validated with HMAC-signed keys, and rate limits are enforced per key.
+Search and Get accept `GET` and `HEAD`, anonymously or with a public key in the `x-api-key` header. Rank updates require a private key in the same header.
 
 ### Search
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /search` | Universal search across listings, cryptos, and currencies |
-| `GET /search/listings` | Search listings with filters |
-| `GET /search/cryptos` | Search cryptocurrencies with chain and pair filters |
-| `GET /search/currencies` | Search currencies by code or name |
-| `GET /search/exchanges` | Search exchanges by MIC or name |
-| `GET /search/countries` | Search countries by code or name |
-| `GET /search/cities` | Search cities by name or country |
+| `GET /api/search?version=v1` | Universal search across listings, cryptos, and currencies |
+| `GET /api/search/listings?version=v1` | Search listings with filters |
+| `GET /api/search/cryptos?version=v1` | Search cryptocurrencies with chain and pair filters |
+| `GET /api/search/currencies?version=v1` | Search currencies by code or name |
+| `GET /api/search/exchanges?version=v1` | Search exchanges by MIC or name |
+| `GET /api/search/countries?version=v1` | Search countries by code or name |
+| `GET /api/search/cities?version=v1` | Search cities by name or country |
 
 ### Get
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /get/listing` | Fetch listing(s) by ID, single or batch up to 200 |
-| `GET /get/crypto` | Fetch crypto(s) by ID, single or batch up to 200 |
-| `GET /get/currency` | Fetch currency(ies) by ID, single or batch up to 200 |
-| `GET /get/timezone` | Fetch time zone info |
-| `GET /get/market-hours` | Fetch trading hours for an exchange or market |
+| `GET /api/get/listing?version=v1` | Fetch listings by `listing_id` (up to 200 IDs) |
+| `GET /api/get/crypto?version=v1` | Fetch cryptocurrencies by `crypto_id` (up to 200 IDs) |
+| `GET /api/get/currency?version=v1` | Fetch currencies by `currency_id` (up to 200 IDs) |
+| `GET /api/get/timezone?version=v1` | Fetch time zone info |
+| `GET /api/get/market-hours?version=v1` | Fetch trading hours by `listing_id` and `listingType` |
 
 ### Update
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /update/listing-rank` | Update listing rank, with `/decay` variant |
-| `POST /update/listing-logo` | Update listing logo |
-| `POST /update/crypto-rank` | Update crypto rank, with `/decay` variant |
-| `POST /update/crypto-logo` | Update crypto logo |
-| `POST /update/currency-rank` | Update currency rank, with `/decay` variant |
-| `POST /update/currency-logo` | Update currency logo |
-| `POST /update/country-logo` | Update country logo |
+| `POST /api/update/listing-rank?version=v1` | Increment listing rank |
+| `POST /api/update/listing-rank/decay?version=v1` | Decay listing ranks |
+| `POST /api/update/crypto-rank?version=v1` | Increment crypto rank |
+| `POST /api/update/crypto-rank/decay?version=v1` | Decay crypto ranks |
+| `POST /api/update/currency-rank?version=v1` | Increment currency rank |
+| `POST /api/update/currency-rank/decay?version=v1` | Decay currency ranks |
 
-Rate limits default to 50 req/s per user key and 1,000 req/s for internal service keys. When free tier access is enabled, unauthenticated requests are rate limited by IP, with defaults of 25 req/min and 500 req/day.
+Anonymous public reads are unlimited by default. When the anonymous limiter is configured, all anonymous reads share one service-wide bucket.
 
 ## Admin CRUD Endpoints
 
-Each entity (`listings`, `cryptos`, `currencies`, `exchanges`, `countries`, `cities`, `chains`, `markets`, `time-zones`, `market-hours`) exposes:
+These routes require a system admin session. The table applies to `listings`, `cryptos`, `currencies`, `exchanges`, `countries`, `cities`, `chains`, `markets`, and `time-zones`. For `market-hours`, use the list, delete, and export routes.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/{entity}` | List with pagination and filters, plus option mode for dropdowns |
+| `GET`, `HEAD` | `/api/{entity}` | List with pagination and filters |
 | `POST` | `/api/{entity}` | Create |
-| `GET` | `/api/{entity}/{id}` | Get single |
 | `PATCH` | `/api/{entity}/{id}` | Update |
 | `DELETE` | `/api/{entity}/{id}` | Delete |
-| `GET` | `/api/{entity}/export` | Export all as JSON |
+| `GET`, `HEAD` | `/api/{entity}/export` | Export all as JSON |
 
 ## Scripts
 
@@ -238,9 +224,11 @@ Each entity (`listings`, `cryptos`, `currencies`, `exchanges`, `countries`, `cit
 | `bun run start` | Start the production server |
 | `bun run lint` | Run ESLint |
 | `bun run type-check` | Run TypeScript type checking |
+| `bun run db:build` | Build the database package |
 | `bun run db:generate` | Generate Drizzle migration files |
 | `bun run db:migrate` | Apply database migrations |
-| `bun run install:with-plugins` | Install dependencies with plugin injection enabled |
+| `bun run db:push` | Apply the current schema to the database |
+| `bun run admin:manage <action> --user-id <user-id>` | Grant (`add`) or revoke (`remove`) admin access |
 
 ## License
 
