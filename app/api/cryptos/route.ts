@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { inArray } from "drizzle-orm";
 import { z } from "zod";
+import { createCryptoSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchCryptoOptions, fetchCryptosFromDb, type CryptosQuery } from "./lib";
 import { parsePositiveInt } from "@/lib/api-utils";
@@ -38,7 +39,7 @@ function normalizeContractAddresses(contracts: ContractAddressInput[]) {
 async function ensureChainsExist(chainIds: string[]) {
   if (!chainIds.length) return true;
   const uniqueIds = Array.from(new Set(chainIds));
-  const rows = await requireDatabase()
+  const rows = await requireEntityDatabase()
     .select({ id: schema.chains.id })
     .from(schema.chains)
     .where(inArray(schema.chains.id, uniqueIds));
@@ -68,7 +69,7 @@ export async function GET(request: Request) {
     // Table (paginated) mode
     const page = parsePositiveInt(pageParam, 1);
     const pageSize = parsePositiveInt(pageSizeParam, 10, 200);
-    const id = searchParams.get("id")?.trim();
+    const id = searchParams.get("exactId")?.trim() || searchParams.get("id")?.trim();
     const queryText = searchParams.get("query")?.trim();
     const code = searchParams.get("code")?.trim();
     const name = searchParams.get("name")?.trim();
@@ -94,20 +95,6 @@ export async function GET(request: Request) {
     return NextResponse.json({ data: [], total: 0, error: message }, { status: 500 });
   }
 }
-
-const contractAddressSchema = z.object({
-  chainId: z.string().trim().min(1),
-  address: z.string().trim().max(255).optional(),
-  contractType: z.string().trim().max(255).optional()
-});
-
-const createCryptoSchema = z.object({
-  code: z.string().trim().min(1).max(16),
-  name: z.string().trim().min(1).max(255),
-  contractAddresses: z.array(contractAddressSchema).min(1),
-  active: z.boolean().optional(),
-  iconUrl: z.union([z.string().url().trim(), z.literal(""), z.null()]).optional()
-});
 
 export async function POST(request: Request) {
   const auth = await routePolicy.authorize(request);
@@ -147,7 +134,7 @@ export async function POST(request: Request) {
 
   let newId: string | null = null;
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .insert(schema.cryptos)
       .values({ code, name, contractAddresses, iconUrl, active })
       .returning({ id: schema.cryptos.id });

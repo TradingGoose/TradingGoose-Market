@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { updateChainSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchChainsFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
@@ -11,21 +12,7 @@ import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route
 
 const routePolicy = createSystemAdminRoutePolicy("/api/chains/[id]");
 
-const updateChainSchema = z
-  .object({
-    code: z.string().trim().min(1).max(16).optional(),
-    name: z.string().trim().min(1).max(255).optional(),
-    iconUrl: z.union([z.string().url().trim(), z.literal(""), z.null()]).optional()
-  })
-  .refine(value => Object.keys(value).length > 0, { message: "At least one field must be provided." });
-
 type UpdateChainInput = z.infer<typeof updateChainSchema>;
-
-function normalizeNullable(value: UpdateChainInput[keyof UpdateChainInput]) {
-  if (value === undefined) return undefined;
-  if (value === "") return null;
-  return value as string | null;
-}
 
 export async function PATCH(
   request: Request,
@@ -51,14 +38,14 @@ export async function PATCH(
   const updateData: Record<string, unknown> = {};
   if (payload.code !== undefined) updateData.code = payload.code.trim().toUpperCase();
   if (payload.name !== undefined) updateData.name = payload.name.trim();
-  if (payload.iconUrl !== undefined) updateData.iconUrl = normalizeNullable(payload.iconUrl);
+  if (payload.iconUrl !== undefined) updateData.iconUrl = null;
 
   if (Object.keys(updateData).length === 0) {
     return NextResponse.json({ error: "No valid fields to update." }, { status: 400 });
   }
 
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .update(schema.chains)
       .set({ ...updateData, updatedAt: sql`now()` })
       .where(eq(schema.chains.id, chainId))
@@ -97,7 +84,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Chain id is required." }, { status: 400 });
   }
 
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({ id: schema.chains.id })
     .from(schema.chains)
     .where(eq(schema.chains.id, chainId))
@@ -108,7 +95,7 @@ export async function DELETE(
   }
 
   try {
-    await requireDatabase().delete(schema.chains).where(eq(schema.chains.id, chainId));
+    await requireEntityDatabase().delete(schema.chains).where(eq(schema.chains.id, chainId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete chain.";
     console.error("[chains:delete] API error:", message);

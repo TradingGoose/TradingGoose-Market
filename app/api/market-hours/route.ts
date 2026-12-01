@@ -1,16 +1,12 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
-
-
-import { fetchMarketHoursFromDb, type MarketHoursQuery } from "./lib";
+import { assetClassSchema } from "./input";
+import { fetchMarketHoursFromDb, saveMarketHours, type MarketHoursQuery } from "./lib";
 import { parsePositiveInt } from "@/lib/api-utils";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
 export const runtime = "nodejs";
 const routePolicy = createSystemAdminRoutePolicy("/api/market-hours");
-
-const assetClassEnum = z.enum(["stock", "etf", "indice", "mutualfund", "future", "crypto", "currency"]);
 
 export async function GET(request: Request) {
   const auth = await routePolicy.authorize(request);
@@ -28,11 +24,12 @@ export async function GET(request: Request) {
 
     const countryId = countryIdParam === "__null__" ? null : countryIdParam || undefined;
     const marketId = marketIdParam === "__null__" ? null : marketIdParam || undefined;
-    const assetClass = assetClassParam ? assetClassEnum.safeParse(assetClassParam.toLowerCase()).success ? assetClassParam.toLowerCase() : undefined : undefined;
+    const assetClass = assetClassParam ? assetClassSchema.safeParse(assetClassParam.toLowerCase()).success ? assetClassParam.toLowerCase() : undefined : undefined;
 
     const query: MarketHoursQuery = {
       page,
       pageSize,
+      id: searchParams.get("exactId")?.trim(),
       search,
       countryId,
       marketId,
@@ -48,9 +45,14 @@ export async function GET(request: Request) {
   }
 }
 
+export async function POST(request: Request) {
+  const auth = await routePolicy.authorize(request);
+  if (auth.error) return auth.error;
+  return saveMarketHours(request);
+}
+
 export const HEAD = (request: Request) => routePolicy.head(request, GET);
 export const OPTIONS = routePolicy.options;
-export const POST = routePolicy.post;
 export const PUT = routePolicy.put;
 export const PATCH = routePolicy.patch;
 export const DELETE = routePolicy.delete;

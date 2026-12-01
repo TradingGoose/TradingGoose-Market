@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 
 export type CryptoContract = {
@@ -139,7 +139,7 @@ async function buildChainMap() {
   if (chainMapCache && Date.now() - chainMapCache.ts < CHAIN_MAP_TTL) {
     return chainMapCache.map;
   }
-  const rows = await requireDatabase()
+  const rows = await requireEntityDatabase()
     .select({ id: schema.chains.id, code: schema.chains.code, name: schema.chains.name })
     .from(schema.chains);
   const map = new Map<string, { code: string; name: string }>();
@@ -171,7 +171,7 @@ export async function fetchCryptoOptions(query: string | null, limit: number) {
   }
   const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
 
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT
       cr.id,
       cr.code,
@@ -218,7 +218,7 @@ export async function fetchCryptosFromDb(query: CryptosQuery) {
   if (!hasFilters && unfilteredCryptoCount && Date.now() - unfilteredCryptoCount.ts < UNFILTERED_CRYPTO_COUNT_TTL) {
     totalPromise = Promise.resolve(unfilteredCryptoCount.total);
   } else {
-    totalPromise = (requireDatabase().execute(
+    totalPromise = (requireEntityDatabase().execute(
       hasFilters
         ? sql`SELECT COUNT(*)::int AS total FROM cryptos cr ${whereClause}`
         : sql`SELECT COUNT(*)::int AS total FROM cryptos`
@@ -232,7 +232,7 @@ export async function fetchCryptosFromDb(query: CryptosQuery) {
   const [total, rowsFromDb, chainMap] = await Promise.all([
     totalPromise,
 
-    requireDatabase().execute(sql`
+    requireEntityDatabase().execute(sql`
       SELECT
         cr.id,
         cr.code,
@@ -268,7 +268,7 @@ export async function fetchCryptosFromDb(query: CryptosQuery) {
 }
 
 export async function fetchCryptosForExport() {
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT
       cr.code,
       cr.name,

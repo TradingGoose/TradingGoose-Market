@@ -30,7 +30,7 @@ type ListingFormState = {
   marketId: string
   marketLabel: string
   active: boolean
-  iconUrl: string | null
+  iconUrl?: string | null
 }
 
 const assetClassOptions = [
@@ -57,7 +57,7 @@ const createListingFormState = (listing: ListingRow | null): ListingFormState =>
     marketId: listing?.marketId ?? '',
     marketLabel,
     active: listing?.active ?? true,
-    iconUrl: listing?.iconUrl ?? null
+  iconUrl: listing?.iconUrl ?? undefined
   }
 }
 
@@ -273,7 +273,6 @@ function ListingEditDialogContent({ listing, open, onOpenChange, onSave, mode = 
     try {
       setSaving(true)
       setError(null)
-      const iconUrlPayload = formState.iconUrl ? undefined : null
       const payload = {
         base: formState.base.trim(),
         quote: formState.quote.trim() || null,
@@ -281,7 +280,7 @@ function ListingEditDialogContent({ listing, open, onOpenChange, onSave, mode = 
         marketId: formState.marketId.trim() || null,
         active: formState.active,
         assetClass: formState.assetClass || undefined,
-        iconUrl: iconUrlPayload,
+        iconUrl: formState.iconUrl === null ? null : undefined,
         quoteName: formState.quoteName
       }
 
@@ -452,7 +451,7 @@ function ListingEditDialogContent({ listing, open, onOpenChange, onSave, mode = 
 
           <EditDialogFooter
             onCancel={() => onOpenChange(false)}
-            submitDisabled={!isFormValid}
+            submitDisabled={!isFormValid || iconUploading}
             cancelDisabled={saving}
             loading={saving}
           />

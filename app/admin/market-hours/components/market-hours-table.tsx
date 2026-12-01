@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { CheckIcon, ChevronsUpDownIcon, FileTextIcon, Loader2, Trash2, UploadIcon } from 'lucide-react'
+import { CheckIcon, ChevronsUpDownIcon, FileTextIcon, Loader2, PlusIcon, Trash2, UploadIcon } from 'lucide-react'
 
 import type { ColumnFiltersState, PaginationState, RowData } from '@tanstack/react-table'
 import {
@@ -18,6 +18,7 @@ import {
 
 import { MarketHourRow } from './types'
 import { buildMarketHoursColumns } from './market-hours-columns'
+import { MarketHoursEditDialog } from './market-hours-edit-dialog'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,6 +64,7 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [tableData, setTableData] = useState<MarketHourRow[]>(data ?? [])
   const [remoteTotal, setRemoteTotal] = useState(totalCount ?? data?.length ?? 0)
+  const [refreshKey, setRefreshKey] = useState(0)
   const [isLoading, setIsLoading] = useState(isRemote)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [countryOptions, setCountryOptions] = useState<{ label: string; value: string }[]>([])
@@ -74,6 +76,7 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
   const [marketLoading, setMarketLoading] = useState(false)
   const [marketError, setMarketError] = useState<string | null>(null)
   const [pageSizeOpen, setPageSizeOpen] = useState(false)
+  const [editor, setEditor] = useState<MarketHourRow | 'create' | null>(null)
   const [deletingRow, setDeletingRow] = useState<MarketHourRow | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
@@ -164,21 +167,26 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
           throw new Error(`Request failed with ${response.status}`)
         }
         const payload = (await response.json()) as MarketHoursApiResponse
-        setTableData(payload.data)
+        if (controller.signal.aborted) return
         setRemoteTotal(payload.total)
+        const lastPage = Math.max(0, Math.ceil(payload.total / pagination.pageSize) - 1)
+        if (pagination.pageIndex > lastPage) {
+          setPagination(prev => ({ ...prev, pageIndex: lastPage }))
+          return
+        }
+        setTableData(payload.data)
+        setIsLoading(false)
       })
-      .catch(error => {
-        if (error instanceof DOMException && error.name === 'AbortError') return
+      .catch(() => {
+        if (controller.signal.aborted) return
         setLoadError('Unable to load market hours data.')
         setTableData([])
         setRemoteTotal(0)
-      })
-      .finally(() => {
         setIsLoading(false)
       })
 
     return () => controller.abort()
-  }, [columnFilters, filtersKey, isRemote, pagination.pageIndex, pagination.pageSize])
+  }, [columnFilters, filtersKey, isRemote, pagination.pageIndex, pagination.pageSize, refreshKey])
 
   useEffect(() => {
     if (!isRemote) return
@@ -262,7 +270,7 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
 
   const pageCount = isRemote ? Math.ceil(remoteTotal / pagination.pageSize) : undefined
 
-  const columns = useMemo(() => buildMarketHoursColumns(setDeletingRow), [])
+  const columns = useMemo(() => buildMarketHoursColumns(setEditor, setDeletingRow), [])
 
   // TanStack Table intentionally returns non-memoizable functions that own the table state machine.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -423,6 +431,10 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
                   </PopoverContent>
                 </Popover>
               </div>
+              <Button onClick={() => setEditor('create')}>
+                <PlusIcon className='size-4' aria-hidden='true' />
+                Add Market Hours
+              </Button>
               <Button
                 className='bg-primary/10 text-primary hover:bg-primary/20 focus-visible:ring-primary/20 dark:focus-visible:ring-primary/40'
                 onClick={() => void exportToJSON()}
@@ -458,6 +470,22 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
           />
         </div>
       </div>
+      {editor && (
+        <MarketHoursEditDialog
+          row={editor === 'create' ? null : editor}
+          onClose={() => setEditor(null)}
+          onSave={saved => {
+            if (isRemote) {
+              setRefreshKey(prev => prev + 1)
+            } else if (editor === 'create') {
+              setTableData(prev => [saved, ...prev])
+            } else {
+              setTableData(prev => prev.map(row => row.id === saved.id ? saved : row))
+            }
+            setEditor(null)
+          }}
+        />
+      )}
       <AlertDialog
         open={deletingRow !== null}
         onOpenChange={open => {

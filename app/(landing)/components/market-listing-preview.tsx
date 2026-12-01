@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CheckIcon, SearchIcon, XIcon } from "lucide-react";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { ListingCard, listingAssetClasses } from "@/components/listing-card";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,13 +21,6 @@ type ListingRecord = Listing & { listing_id: string };
 type SearchState = { url: string; data: ListingRecord[]; status: "loading" | "ready" | "error"; error: string | null };
 type BatchState = { data: ListingRecord[]; missing: string[]; loading: boolean; error: string | null };
 const focus = "focus-visible:ring-foreground";
-const assetClasses = [
-  { value: "stock", label: "Stocks", recordLabel: "Stock" },
-  { value: "etf", label: "ETFs", recordLabel: "ETF" },
-  { value: "indice", label: "Indices", recordLabel: "Index" },
-  { value: "mutualfund", label: "Mutual funds", recordLabel: "Mutual fund" },
-  { value: "future", label: "Futures", recordLabel: "Future" },
-];
 const currencies = ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "HKD", "CNY"];
 
 function hasListingId(listing: Listing | null): listing is ListingRecord {
@@ -61,22 +54,7 @@ function ListingResults({ listings, selectedId, onSelect, label }: {
               onClick={() => onSelect(listing.listing_id)}
               className={`h-auto min-h-12 w-full min-w-0 justify-start gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground ${focus} ${selected.listing_id === listing.listing_id ? "bg-accent" : "bg-transparent"}`}
             >
-              <Avatar className={`m-1 size-6 rounded-sm ${listing.iconUrl ? "bg-white" : "bg-secondary/60"}`}>
-                {listing.iconUrl && <AvatarImage src={listing.iconUrl} alt="" className="object-contain" />}
-                <AvatarFallback className="rounded-none text-xs text-accent-foreground">{listing.base.slice(0, 2).toUpperCase()}</AvatarFallback>
-              </Avatar>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5 leading-none">
-                <span title={`${listing.base}${listing.quote ? `/${listing.quote}` : ""}`} className="truncate text-sm font-semibold">
-                  {listing.base}{listing.quote && <span className="text-muted-foreground">/{listing.quote}</span>}
-                </span>
-                {listing.name?.trim() && listing.name.trim().toLowerCase() !== listing.base.trim().toLowerCase() && (
-                  <span title={listing.name} className="truncate text-xs font-normal text-muted-foreground">{listing.name}</span>
-                )}
-              </span>
-              <span className="flex shrink-0 flex-col items-end gap-0.5 text-xs text-muted-foreground">
-                <span className="font-semibold">{assetClasses.find((item) => item.value === listing.assetClass)?.recordLabel ?? listing.assetClass}</span>
-                {listing.primaryMicCode && <span className="font-normal">{listing.primaryMicCode}</span>}
-              </span>
+              <ListingCard listing={listing} />
               <CheckIcon className={`size-4 shrink-0 text-muted-foreground ${selected.listing_id === listing.listing_id ? "opacity-100" : "opacity-0"}`} aria-hidden="true" />
             </Button>
           </li>
@@ -84,21 +62,7 @@ function ListingResults({ listings, selectedId, onSelect, label }: {
       </ul>
       <Card className="rounded-md bg-muted/30 shadow-none" role="region" aria-label={`${selected.base} listing details`}>
         <CardContent className="space-y-3 p-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <Avatar className={`m-1 size-6 rounded-sm ${selected.iconUrl ? "bg-white" : "bg-secondary/60"}`}>
-              {selected.iconUrl && <AvatarImage src={selected.iconUrl} alt="" className="object-contain" />}
-              <AvatarFallback className="rounded-none text-xs text-accent-foreground">{selected.base.slice(0, 2).toUpperCase()}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <p title={`${selected.base}${selected.quote ? `/${selected.quote}` : ""}`} className="truncate text-sm font-semibold">
-                {selected.base}{selected.quote && <span className="text-muted-foreground">/{selected.quote}</span>}
-              </p>
-              {selected.name?.trim() && selected.name.trim().toLowerCase() !== selected.base.trim().toLowerCase() && (
-                <p title={selected.name} className="truncate text-xs text-muted-foreground">{selected.name}</p>
-              )}
-            </div>
-            <span className="shrink-0 text-xs font-semibold text-muted-foreground">{assetClasses.find((item) => item.value === selected.assetClass)?.recordLabel ?? selected.assetClass}</span>
-          </div>
+          <ListingCard listing={selected} showMic={false} />
           <dl className={styles.details}>
             <div><dt>Exchange / MIC</dt><dd className="font-medium tracking-tight">{selected.primaryMicCode ?? "—"}</dd></div>
             <div><dt>Currency</dt><dd className="font-mono">{selected.quote ?? "—"}</dd></div>
@@ -130,7 +94,7 @@ export function MarketListingPreview() {
   const params = new URLSearchParams({ version: "v1", limit: "12" });
   if (query.trim()) params.set("search_query", query.trim());
   if (assetClass !== "all") params.set("asset_class", assetClass);
-  else if (!query.trim()) assetClasses.forEach(({ value }) => params.append("asset_class", value));
+  else if (!query.trim()) listingAssetClasses.forEach(({ value }) => params.append("asset_class", value));
   if (currency !== "all") params.set("listing_quote_code", currency);
   const searchUrl = `/api/search/listings?${params}`;
   const isLoading = search.url !== searchUrl || search.status === "loading";
@@ -195,7 +159,7 @@ export function MarketListingPreview() {
               <Label htmlFor={`${id}-asset`} className="sr-only">Asset class</Label>
               <Select value={assetClass} onValueChange={setAssetClass}>
                 <SelectTrigger id={`${id}-asset`} className="h-11 focus:ring-0 focus:ring-offset-0 focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all" className="min-h-11">All asset classes</SelectItem>{assetClasses.map(({ value, label }) => <SelectItem key={value} value={value} className="min-h-11">{label}</SelectItem>)}</SelectContent>
+                <SelectContent><SelectItem value="all" className="min-h-11">All asset classes</SelectItem>{listingAssetClasses.map(({ value, label }) => <SelectItem key={value} value={value} className="min-h-11">{label}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div>

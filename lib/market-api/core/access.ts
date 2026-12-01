@@ -5,7 +5,7 @@ import {
   systemAdmin,
   user,
 } from "@tradinggoose/db/schema";
-import type { MarketTransaction } from "@tradinggoose/db";
+import type { MarketDatabase, MarketTransaction } from "@tradinggoose/db";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { effectiveLimitNano, isFreeBinding, isPaidBinding, readPersonalBillingState } from "@/lib/billing/user-stats";
 import { scheduleUsageThresholdEmail } from "@/lib/billing/notifications";
@@ -55,7 +55,7 @@ type MarketHandler = (
   actor: MarketApiActor | null,
 ) => Promise<Response>;
 
-class AccessResponseError extends Error {
+export class AccessResponseError extends Error {
   constructor(readonly response: Response) {
     super(`Market access denied with ${response.status}`);
   }
@@ -93,63 +93,8 @@ export async function handleKeyedMarketRoute(
   }
 
   const rawKey = request.headers.get("x-api-key") ?? "";
-  const permission =
-    descriptor.access === "public-read" ? "market.public" : "market.private";
-  let verification;
-  try {
-    const provider = getMarketKeyProvider();
-    verification = await provider.verifyKey({ key: rawKey, permission });
-  } catch {
-    return jsonError("API key verification is temporarily unavailable", 503, "KEY_SERVICE_UNAVAILABLE");
-  }
-  if (
-    !verification ||
-    typeof verification !== "object" ||
-    typeof verification.valid !== "boolean" ||
-    typeof verification.code !== "string" ||
-    (verification.keyId !== null && typeof verification.keyId !== "string") ||
-    (verification.valid && !verification.keyId)
-  ) {
-    return jsonError(
-      "API key verification is temporarily unavailable",
-      503,
-      "KEY_SERVICE_UNAVAILABLE",
-    );
-  }
-  if (!verification.valid || !verification.keyId) {
-    const forbidden =
-      verification.code === "FORBIDDEN" ||
-      verification.code === "INSUFFICIENT_PERMISSIONS";
-    return jsonError(
-      forbidden ? "API key does not grant this operation" : "API key is invalid",
-      forbidden ? 403 : 401,
-      forbidden ? "API_KEY_FORBIDDEN" : "API_KEY_INVALID",
-    );
-  }
-
-  let database: ReturnType<typeof requireDatabase>;
-  let mappings: Array<typeof marketApiKeys.$inferSelect>;
-  try {
-    database = requireDatabase();
-    mappings = await database
-      .select()
-      .from(marketApiKeys)
-      .where(eq(marketApiKeys.unkeyKeyId, verification.keyId))
-      .limit(2);
-  } catch {
-    return admissionUnavailable();
-  }
-  const mapping = mappings[0];
-  const requiredClass = descriptor.access === "public-read" ? "public" : "private";
-  if (
-    mappings.length !== 1 ||
-    !mapping ||
-    mapping.keyClass !== requiredClass ||
-    mapping.revocationRequestedAt ||
-    mapping.providerRevokedAt
-  ) {
-    return jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN");
-  }
+  const mapping = await verifyMarketKey(rawKey, descriptor.access === "public-read" ? "public" : "private");
+  if (mapping instanceof Response) return mapping;
 
   const attribution = parseMarketAppAttribution(request.headers);
   try {
@@ -171,14 +116,8 @@ export async function handleKeyedMarketRoute(
       return jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN");
     }
     const bufferedRequest = await bufferPrivateRequestBody(request);
-    const grantId = mapping.adminGrantId;
-    const authorize = async (tx: MarketTransaction) => {
-      await withBoundedLockAcquisition(tx, async () => {
-        await acquireAdminGrantLock(tx, grantId);
-        await acquireApiKeyLock(tx, mapping.id);
-      });
-      return reloadAuthorizedPrivateKey(tx, mapping, grantId);
-    };
+    const database = requireDatabase();
+    const authorize = (tx: MarketTransaction) => authorizePrivateKey(tx, mapping);
     const eventId = await database.transaction(async (tx) => {
       const actor = await authorize(tx);
       return insertMarketUsageAdmission({
@@ -211,12 +150,111 @@ export async function handleKeyedMarketRoute(
   }
 }
 
-async function reloadAuthorizedPrivateKey(
+async function verifyMarketKey(rawKey: string, requiredClass: "public" | "private") {
+  const permission = requiredClass === "public" ? "market.public" : "market.private";
+  let verification;
+  try {
+    const provider = getMarketKeyProvider();
+    verification = await provider.verifyKey({ key: rawKey, permission });
+  } catch {
+    return jsonError("API key verification is temporarily unavailable", 503, "KEY_SERVICE_UNAVAILABLE");
+  }
+  if (
+    !verification ||
+    typeof verification !== "object" ||
+    typeof verification.valid !== "boolean" ||
+    typeof verification.code !== "string" ||
+    (verification.keyId !== null && typeof verification.keyId !== "string") ||
+    (verification.valid && !verification.keyId)
+  ) {
+    return jsonError(
+      "API key verification is temporarily unavailable",
+      503,
+      "KEY_SERVICE_UNAVAILABLE",
+    );
+  }
+  if (!verification.valid || !verification.keyId) {
+    const forbidden =
+      verification.code === "FORBIDDEN" ||
+      verification.code === "INSUFFICIENT_PERMISSIONS";
+    return jsonError(
+      forbidden ? "API key does not grant this operation" : "API key is invalid",
+      forbidden ? 403 : 401,
+      forbidden ? "API_KEY_FORBIDDEN" : "API_KEY_INVALID",
+    );
+  }
+
+  let mappings: Array<typeof marketApiKeys.$inferSelect>;
+  try {
+    mappings = await requireDatabase()
+      .select()
+      .from(marketApiKeys)
+      .where(eq(marketApiKeys.unkeyKeyId, verification.keyId))
+      .limit(2);
+  } catch {
+    return admissionUnavailable();
+  }
+  const mapping = mappings[0];
+  if (
+    mappings.length !== 1 ||
+    !mapping ||
+    mapping.keyClass !== requiredClass ||
+    mapping.revocationRequestedAt ||
+    mapping.providerRevokedAt
+  ) {
+    return jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN");
+  }
+  return mapping;
+}
+
+export type AdminToolAccess = {
+  actor: MarketApiActor;
+  transaction: <T>(work: (tx: MarketTransaction) => Promise<T>) => Promise<T>;
+};
+
+export async function authenticateAdminMcp(request: Request): Promise<AdminToolAccess | Response> {
+  const token = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  if (!token) return jsonError("Bearer token is required", 401, "API_KEY_REQUIRED");
+
+  const mapping = await verifyMarketKey(token, "private");
+  if (mapping instanceof Response) return mapping;
+
+  const database = requireDatabase();
+  try {
+    const actor = await reloadAuthorizedPrivateKey(database, mapping, false);
+    return {
+      actor,
+      transaction: work => database.transaction(async tx => {
+        await authorizePrivateKey(tx, mapping);
+        return work(tx);
+      })
+    };
+  } catch (error) {
+    return error instanceof AccessResponseError ? error.response : admissionUnavailable();
+  }
+}
+
+async function authorizePrivateKey(
   tx: MarketTransaction,
   mapping: typeof marketApiKeys.$inferSelect,
-  grantId: string,
 ) {
-  const rows = await tx
+  const grantId = mapping.adminGrantId;
+  if (!grantId) {
+    throw new AccessResponseError(jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN"));
+  }
+  await withBoundedLockAcquisition(tx, async () => {
+    await acquireAdminGrantLock(tx, grantId);
+    await acquireApiKeyLock(tx, mapping.id);
+  });
+  return reloadAuthorizedPrivateKey(tx, mapping, true);
+}
+
+async function reloadAuthorizedPrivateKey(
+  db: MarketDatabase | MarketTransaction,
+  mapping: typeof marketApiKeys.$inferSelect,
+  lockUser: boolean,
+) {
+  const query = db
     .select({
       key: marketApiKeys,
       grant: systemAdmin,
@@ -228,17 +266,15 @@ async function reloadAuthorizedPrivateKey(
     .innerJoin(marketUsageOwner, eq(marketUsageOwner.id, marketApiKeys.usageOwnerId))
     .innerJoin(systemAdmin, eq(systemAdmin.id, marketApiKeys.adminGrantId))
     .innerJoin(user, eq(user.id, systemAdmin.userId))
-    .where(eq(marketApiKeys.id, mapping.id))
-    .for("update", { of: user })
-    .limit(1);
-  const row = rows[0];
+    .where(eq(marketApiKeys.id, mapping.id));
+  const [row] = await (lockUser ? query.for("update", { of: user }) : query).limit(1);
   if (
     !row ||
     row.key.keyClass !== "private" ||
     row.key.revocationRequestedAt ||
     row.key.providerRevokedAt ||
     row.grant.status !== "active" ||
-    row.grant.id !== grantId ||
+    row.grant.id !== mapping.adminGrantId ||
     row.key.unkeyKeyId !== mapping.unkeyKeyId ||
     row.key.userId !== row.activeUserId ||
     row.owner.userId !== row.activeUserId ||

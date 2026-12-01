@@ -103,6 +103,7 @@ export default function AvatarUpload({
         {/* Remove Button - only show when file is uploaded */}
         {hasImage && (
           <Button
+            type='button'
             size='icon'
             variant='destructive'
             onClick={handleRemove}

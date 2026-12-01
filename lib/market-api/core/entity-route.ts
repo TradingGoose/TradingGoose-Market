@@ -1,3 +1,4 @@
+import { adminEntityCall } from "@/lib/db/entity";
 import { apiRequireSystemAdmin } from "@/lib/auth/session";
 import { getMarketRouteDescriptorByTemplate } from "@/lib/market-api/core/manifest";
 import {
@@ -14,7 +15,11 @@ export function createSystemAdminRoutePolicy(template: string) {
 
   return Object.freeze({
     descriptor,
-    authorize: (request: Request) => apiRequireSystemAdmin(request),
+    authorize: async (request: Request) => {
+      const call = adminEntityCall.getStore();
+      if (call?.request === request) return { actor: call.actor, error: undefined };
+      return apiRequireSystemAdmin(request);
+    },
     reject: methods.reject,
     get: methods.GET,
     rejectHead: methods.HEAD,

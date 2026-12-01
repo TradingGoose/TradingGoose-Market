@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 
 export type TimeZoneRow = {
@@ -22,13 +22,15 @@ export type TimeZoneExportRow = {
 export type TimeZonesQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   name?: string;
   offset?: string;
 };
 
-function buildFilters({ id, name, offset }: TimeZonesQuery): SQL[] {
+function buildFilters({ exactId, id, name, offset }: TimeZonesQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`tz.id = ${exactId}`);
 
   if (id) {
     filters.push(
@@ -50,13 +52,13 @@ export async function fetchTimeZonesFromDb(query: TimeZonesQuery) {
   const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
   const offsetVal = (query.page - 1) * query.pageSize;
 
-  const [{ total }] = (await requireDatabase().execute(sql`
+  const [{ total }] = (await requireEntityDatabase().execute(sql`
     SELECT COUNT(*)::int AS total
     FROM time_zones tz
     ${whereClause}
   `)) as { total: number }[];
 
-  const rowsFromDb = (await requireDatabase().execute(sql`
+  const rowsFromDb = (await requireEntityDatabase().execute(sql`
     SELECT
       tz.id,
       tz.name,
@@ -80,7 +82,7 @@ export async function fetchTimeZonesFromDb(query: TimeZonesQuery) {
 }
 
 export async function fetchTimeZonesForExport() {
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT
       tz.name,
       tz."offset" AS "offset",

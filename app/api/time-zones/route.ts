@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { createTimeZoneSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 import { parsePositiveInt } from "@/lib/api-utils";
 
 import { fetchTimeZonesFromDb, type TimeZonesQuery } from "./lib";
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
 
       const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
 
-      const rows = (await requireDatabase().execute(sql`
+      const rows = (await requireEntityDatabase().execute(sql`
         SELECT id, name, "offset", "offset_dst" AS "offsetDst", "observes_dst" AS "observesDst"
         FROM time_zones
         ${whereClause}
@@ -67,6 +68,7 @@ export async function GET(request: Request) {
     const query: TimeZonesQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       name,
       offset
@@ -81,13 +83,6 @@ export async function GET(request: Request) {
     return NextResponse.json({ data: [], total: 0, error: message }, { status: 500 });
   }
 }
-
-const createTimeZoneSchema = z.object({
-  name: z.string().trim().min(1).max(255),
-  offset: z.string().trim().min(1).max(32),
-  offsetDst: z.string().trim().min(1).max(32).nullable().optional(),
-  observesDst: z.boolean().optional()
-});
 
 export async function POST(request: Request) {
   const auth = await routePolicy.authorize(request);
@@ -118,7 +113,7 @@ export async function POST(request: Request) {
 
   let newId: string | null = null;
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .insert(schema.timeZones)
       .values({ name, offset, offsetDst, observesDst })
       .returning({ id: schema.timeZones.id });

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { createChainSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchChainsFromDb, type ChainsQuery } from "./lib";
-import { parsePositiveInt, normalizeNullableString } from "@/lib/api-utils";
+import { parsePositiveInt } from "@/lib/api-utils";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
@@ -43,7 +44,7 @@ export async function GET(request: Request) {
 
       const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
 
-      const rows = (await requireDatabase().execute(sql`
+      const rows = (await requireEntityDatabase().execute(sql`
         SELECT id, code, name, icon_url AS "iconUrl"
         FROM chains
         ${whereClause}
@@ -64,6 +65,7 @@ export async function GET(request: Request) {
     const query: ChainsQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       code,
       name
@@ -78,12 +80,6 @@ export async function GET(request: Request) {
     return NextResponse.json({ data: [], total: 0, error: message }, { status: 500 });
   }
 }
-
-const createChainSchema = z.object({
-  code: z.string().trim().min(1).max(16),
-  name: z.string().trim().min(1).max(255),
-  iconUrl: z.union([z.string().url().trim(), z.literal(""), z.null()]).optional()
-});
 
 export async function POST(request: Request) {
   const auth = await routePolicy.authorize(request);
@@ -100,13 +96,12 @@ export async function POST(request: Request) {
 
   const code = payload.code.trim().toUpperCase();
   const name = payload.name.trim();
-  const iconUrl = normalizeNullableString(payload.iconUrl) ?? null;
 
   let newId: string | null = null;
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .insert(schema.chains)
-      .values({ code, name, iconUrl })
+      .values({ code, name })
       .returning({ id: schema.chains.id });
 
     newId = result[0]?.id ?? null;

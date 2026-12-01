@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 
 export type CurrencyRow = {
@@ -19,13 +19,15 @@ export type CurrencyExportRow = {
 export type CurrenciesQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   code?: string;
   name?: string;
 };
 
-function buildFilters({ id, code, name }: CurrenciesQuery): SQL[] {
+function buildFilters({ exactId, id, code, name }: CurrenciesQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`c.id = ${exactId}`);
 
   if (id) {
     filters.push(sql`(c.id ILIKE ${`%${id}%`} OR c.code ILIKE ${`%${id}%`} OR c.name ILIKE ${`%${id}%`})`);
@@ -45,13 +47,13 @@ export async function fetchCurrenciesFromDb(query: CurrenciesQuery) {
   const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
   const offset = (query.page - 1) * query.pageSize;
 
-  const [{ total }] = (await requireDatabase().execute(sql`
+  const [{ total }] = (await requireEntityDatabase().execute(sql`
     SELECT COUNT(*)::int AS total
     FROM currencies c
     ${whereClause}
   `)) as { total: number }[];
 
-  const rowsFromDb = (await requireDatabase().execute(sql`
+  const rowsFromDb = (await requireEntityDatabase().execute(sql`
     SELECT
       c.id,
       c.code,
@@ -74,7 +76,7 @@ export async function fetchCurrenciesFromDb(query: CurrenciesQuery) {
 }
 
 export async function fetchCurrenciesForExport() {
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT
       c.code,
       c.name

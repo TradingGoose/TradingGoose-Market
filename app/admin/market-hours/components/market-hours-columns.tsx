@@ -33,6 +33,7 @@ function summarizeSessions(hours: unknown) {
 }
 
 export function buildMarketHoursColumns(
+  onEdit: (row: MarketHourRow) => void,
   onDelete: (row: MarketHourRow) => void
 ): ColumnDef<MarketHourRow>[] {
   return [
@@ -212,7 +213,7 @@ export function buildMarketHoursColumns(
     {
       id: 'actions',
       header: () => 'Actions',
-      cell: ({ row }) => <MarketHourRowActions row={row.original} onDelete={onDelete} />,
+      cell: ({ row }) => <MarketHourRowActions row={row.original} onEdit={onEdit} onDelete={onDelete} />,
       size: 48,
       enableHiding: false
     }

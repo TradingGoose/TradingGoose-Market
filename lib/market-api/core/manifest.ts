@@ -34,6 +34,7 @@ export type MarketApiMethod = (typeof MARKET_API_METHODS)[number];
 export type MarketApiAccessOwner =
   | "public-read"
   | "private-key"
+  | "private-admin-key"
   | "customer-session"
   | "system-admin-session"
   | "auth-public-same-origin"
@@ -270,11 +271,11 @@ const entityRoutes = [
   ...entityRoots.map((path) =>
     nonKeyed(`entity.${path.slice(5).replaceAll("/", ".")}`, path, ["GET", "HEAD", "POST"], "system-admin-session", "entity"),
   ),
-  nonKeyed("entity.market-hours", "/api/market-hours", ["GET", "HEAD"], "system-admin-session", "entity"),
+  nonKeyed("entity.market-hours", "/api/market-hours", ["GET", "HEAD", "POST"], "system-admin-session", "entity"),
   ...entityItems.map((path) =>
     nonKeyed(`entity.${path.slice(5).replaceAll("/", ".")}`, path, ["PATCH", "DELETE"], "system-admin-session", "entity"),
   ),
-  nonKeyed("entity.market-hours.item", "/api/market-hours/[id]", ["DELETE"], "system-admin-session", "entity"),
+  nonKeyed("entity.market-hours.item", "/api/market-hours/[id]", ["PATCH", "DELETE"], "system-admin-session", "entity"),
   ...entityExports.map((path) =>
     nonKeyed(`entity.${path.slice(5).replaceAll("/", ".")}`, path, ["GET", "HEAD"], "system-admin-session", "entity"),
   ),
@@ -299,6 +300,7 @@ const authRoutes = [
 ] as const;
 
 const supportRoutes = [
+  nonKeyed("admin.agent-mcp", "/api/admin/agent-mcp", ["POST"], "private-admin-key", "protocol"),
   nonKeyed("billing.stripe.webhook", "/api/billing/stripe/webhook", ["POST"], "stripe-webhook", "protocol"),
   nonKeyed("billing.notifications.unsubscribe", "/api/billing/notifications/unsubscribe", ["GET", "POST"], "public-support", "support"),
   nonKeyed("support.health", "/api/health", ["GET", "HEAD"], "public-support", "support"),

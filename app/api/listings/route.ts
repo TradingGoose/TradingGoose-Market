@@ -1,47 +1,26 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { createListingSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import {
   fetchListingsFromDb,
   type ListingsQuery,
-  extractPgErrorCode,
   extractPgConstraint,
   resolveCurrencyId,
   resolveExchId,
   resolveMarketId,
   resolveExchIds
 } from "./lib";
-import { parsePositiveInt, normalizeNullableString, parseBoolean } from "@/lib/api-utils";
+import { parsePositiveInt, normalizeNullableString, parseBoolean, extractPgErrorCode } from "@/lib/api-utils";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
 const routePolicy = createSystemAdminRoutePolicy("/api/listings");
-
-const iconUrlSchema = z.union([
-  z.string().trim().url(),
-  z.string().trim().regex(/^\/|^api\/files\/serve\/|^icons\//i),
-  z.literal(""),
-  z.null()
-]);
-
-const createListingSchema = z.object({
-  base: z.string().trim().min(1).max(64),
-  quote: z.union([z.string().trim().max(32), z.literal(""), z.null()]).optional(),
-  name: z.union([z.string().trim().max(255), z.literal(""), z.null()]).optional(),
-  marketId: z.union([z.string().trim().min(1), z.literal(""), z.null()]).optional(),
-  primaryExchId: z.union([z.string().trim().min(1), z.literal(""), z.null()]).optional(),
-  secondaryExchIds: z.array(z.string().trim().min(1)).max(50).optional(),
-  active: z.boolean().optional(),
-  assetClass: z
-    .enum(["stock", "etf", "indice", "mutualfund", "future"])
-    .optional(),
-  iconUrl: iconUrlSchema.optional()
-});
 
 export async function GET(request: Request) {
   const auth = await routePolicy.authorize(request);
@@ -70,6 +49,7 @@ export async function GET(request: Request) {
     const query: ListingsQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       assetClass,
       base,
@@ -145,7 +125,7 @@ export async function POST(request: Request) {
 
   let newId: string | null = null;
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .insert(schema.listings)
       .values({
         base,

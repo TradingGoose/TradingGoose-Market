@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { createExchangeSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchExchangesFromDb, type ExchangesQuery } from "./lib";
 import { parsePositiveInt, normalizeNullableString, parseBoolean } from "@/lib/api-utils";
@@ -53,7 +54,7 @@ export async function GET(request: Request) {
 
       const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
 
-      const rows = (await requireDatabase().execute(sql`
+      const rows = (await requireEntityDatabase().execute(sql`
         SELECT id, mic, name
         FROM exchanges
         ${whereClause}
@@ -75,6 +76,7 @@ export async function GET(request: Request) {
     const query: ExchangesQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       countryId: countryParam === "__null__" ? null : countryParam || undefined,
       cityId: cityParam === "__null__" ? null : cityParam || undefined,
@@ -89,20 +91,6 @@ export async function GET(request: Request) {
     return NextResponse.json({ data: [], total: 0, error: message }, { status: 500 });
   }
 }
-
-const createExchangeSchema = z.object({
-  mic: z.string().trim().min(1).max(16),
-  name: z.union([z.string().trim().max(255), z.literal(""), z.null()]).optional(),
-  lei: z.union([z.string().trim().max(32), z.literal(""), z.null()]).optional(),
-  url: z.union([z.string().trim().max(2048), z.literal(""), z.null()]).optional(),
-  createdAt: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-  expiredAt: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-  countryId: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-  cityId: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-  active: z.boolean().optional(),
-  isSegment: z.boolean().optional(),
-  parentId: z.union([z.string().trim(), z.literal(""), z.null()]).optional()
-});
 
 export async function POST(request: Request) {
   const auth = await routePolicy.authorize(request);
@@ -138,7 +126,7 @@ export async function POST(request: Request) {
 
   let newId: string | null = null;
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .insert(schema.exchanges)
       .values({ mic, name, lei, url, createdAt, expiredAt, countryId, cityId, active, isSegment, parentId })
       .returning({ id: schema.exchanges.id });
