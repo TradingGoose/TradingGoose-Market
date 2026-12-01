@@ -205,7 +205,7 @@ Anonymous public reads are unlimited by default. When the anonymous limiter is c
 
 ## Admin CRUD Endpoints
 
-These routes require a system admin session. The table applies to `listings`, `cryptos`, `currencies`, `exchanges`, `countries`, `cities`, `chains`, `markets`, and `time-zones`. For `market-hours`, use the list, delete, and export routes.
+These routes require a system admin session. The table applies to `listings`, `cryptos`, `currencies`, `exchanges`, `countries`, `cities`, `chains`, `markets`, `time-zones`, and `market-hours`.
 
 | Method | Path | Description |
 | --- | --- | --- |
