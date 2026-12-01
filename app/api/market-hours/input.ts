@@ -11,7 +11,12 @@ const exceptionDate = z.string().describe("Calendar date in M/D/YYYY format, e.g
   return date.isValid() && `${date.month() + 1}/${date.date()}/${date.year()}` === value;
 }, "Expected a valid calendar date in M/D/YYYY format.");
 export const localClock = z.string().regex(/^(?:(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?|24:00(?::00)?)$/, "Invalid local time.");
-const sessions = z.array(z.object({ start: localClock, end: localClock, state: sessionStateSchema }));
+export const sessionRangeMessage = "The end must be later than the start on the same weekday. For overnight hours, end one session at 24:00 and start another at 00:00 the next day.";
+export const sessionSchema = z.object({ start: localClock, end: localClock, state: sessionStateSchema }).refine(
+  ({ start, end }) => moment.duration(end).asSeconds() > moment.duration(start).asSeconds(),
+  { path: ["end"], message: sessionRangeMessage }
+);
+const sessions = z.array(sessionSchema);
 const hoursSchema = z.object({
   sessions: z.object({
     sunday: sessions, monday: sessions, tuesday: sessions, wednesday: sessions,

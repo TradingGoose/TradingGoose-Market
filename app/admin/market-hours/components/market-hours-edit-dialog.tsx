@@ -21,7 +21,7 @@ import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import ShadcnBigCalendar from '@/components/shadcn-big-calendar/shadcn-big-calendar'
 import type { MarketHourRow } from './types'
-import { assetClassSchema, exceptionDateFormat, localClock, sessionStateSchema, weekdayKeys, type Schedule } from '@/app/api/market-hours/input'
+import { assetClassSchema, exceptionDateFormat, sessionRangeMessage, sessionSchema, sessionStateSchema, weekdayKeys, type Schedule } from '@/app/api/market-hours/input'
 
 type Day = typeof weekdayKeys[number]
 type SessionEntry = Schedule['sessions'][Day][number] & { id: string; day: Day }
@@ -102,12 +102,8 @@ function SessionLabel({ event, title }: { event: { start: Date; end: Date }; tit
 }
 
 function calendarTime(day: Day, clock: string) {
-  const date = templateWeekStart.clone().add(weekdayKeys.indexOf(day), 'days')
-  if (localClock.safeParse(clock).success) {
-    const [hour, minute, second = 0] = clock.split(':').map(Number)
-    date.set({ hour, minute, second })
-  }
-  return date
+  const [hour, minute, second = 0] = clock.split(':').map(Number)
+  return templateWeekStart.clone().add(weekdayKeys.indexOf(day), 'days').set({ hour, minute, second }).toDate()
 }
 
 function toDateMaybe(value: string) {
@@ -136,7 +132,11 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
   ))
   const [selectionError, setSelectionError] = useState<string | null>(null)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
-  const editingSession = sessionEvents.find(event => event.id === editingSessionId)
+  const checkedSessions = sessionEvents.map(session => ({
+    ...session, issue: sessionSchema.safeParse(session).error?.issues[0]
+  }))
+  const editingSession = checkedSessions.find(event => event.id === editingSessionId)
+  const invalidSessions = checkedSessions.filter(session => session.issue)
 
   const [holidays, setHolidays] = useState<DatedEntry[]>(() =>
     (row?.hours?.holidays ?? []).map((date, index) => ({ date, id: String(index) }))
@@ -161,12 +161,9 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
     setSessionEvents(prev => prev.map(event => event.id === editingSessionId ? { ...event, ...changes } : event))
   }
 
-  const calendarEvents = sessionEvents.map(event => {
-    const start = calendarTime(event.day, event.start)
-    const end = calendarTime(event.day, event.end)
-    if (end.isBefore(start)) end.add(1, 'day')
-    return { id: event.id, title: event.state, start: start.toDate(), end: end.toDate() }
-  })
+  const calendarEvents = checkedSessions.filter(session => !session.issue).map(({ id, state, day, start, end }) => ({
+    id, title: state, start: calendarTime(day, start), end: calendarTime(day, end)
+  }))
 
   function handleSaveNewHoliday() {
     if (!newHolidayDate) return
@@ -266,6 +263,11 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                   </Button>
                 </div>
                 <FormError message={selectionError} />
+                {invalidSessions.map(session => (
+                  <Button type='button' variant='outline' key={session.id} onClick={() => setEditingSessionId(session.id)}>
+                    Fix {session.day} session ({session.start}–{session.end})
+                  </Button>
+                ))}
                 <div className='h-[420px] overflow-hidden'>
                   <ShadcnBigCalendar
                     localizer={localizer}
@@ -287,13 +289,13 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                     style={{ height: '100%' }}
                     selectable
                     onSelectSlot={({ start, end }) => {
-                      if (end > localizer.add(start, 1, 'day')) {
-                        setSelectionError('Select one weekday at a time to add a full-day session.')
+                      const nextMidnight = localizer.add(localizer.startOf(start, 'day'), 1, 'day')
+                      if (end <= start || end > nextMidnight) {
+                        setSelectionError(sessionRangeMessage)
                         return
                       }
-                      const endClock = moment(end).format('HH:mm:ss')
                       addSession(weekdayKeys[start.getDay()], moment(start).format('HH:mm:ss'),
-                        endClock === '00:00:00' && end > start ? '24:00:00' : endClock)
+                        end.getTime() === nextMidnight.getTime() ? '24:00:00' : moment(end).format('HH:mm:ss'))
                     }}
                     onSelectEvent={event => setEditingSessionId(event.id)}
                     onKeyPressEvent={(session, event) => {
@@ -477,6 +479,7 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
             onSubmit={handleSave}
             submitType='button'
             submitLabel={row ? 'Save changes' : 'Create market hours'}
+            submitDisabled={invalidSessions.length > 0}
             loading={saving}
             leftSlot={<FormError message={error} className='mr-auto' />}
           />
@@ -511,6 +514,7 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                     placeholder='HH:MM'
                     id='session-start'
                     value={editingSession.start}
+                    aria-invalid={editingSession.issue?.path[0] === 'start'}
                     onChange={e => updateEditingSession({ start: e.target.value })}
                   />
                 </div>
@@ -521,10 +525,12 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                     placeholder='HH:MM'
                     id='session-end'
                     value={editingSession.end}
+                    aria-invalid={editingSession.issue?.path[0] === 'end'}
                     onChange={e => updateEditingSession({ end: e.target.value })}
                   />
                 </div>
               </div>
+              <FormError message={editingSession.issue?.message} />
               <div className='flex justify-between'>
                 <Button variant='destructive' type='button' onClick={() => {
                   setSessionEvents(prev => prev.filter(event => event.id !== editingSession.id))
@@ -532,7 +538,7 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                 }}>
                   Delete session
                 </Button>
-                <Button type='button' onClick={() => setEditingSessionId(null)}>
+                <Button type='button' disabled={!!editingSession.issue} onClick={() => setEditingSessionId(null)}>
                   Done
                 </Button>
               </div>
