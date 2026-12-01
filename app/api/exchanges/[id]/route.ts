@@ -1,33 +1,16 @@
 import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { updateExchangeSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchExchangesFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
 const routePolicy = createSystemAdminRoutePolicy("/api/exchanges/[id]");
-
-const updateExchangeSchema = z
-  .object({
-    mic: z.string().trim().min(1).max(16).optional(),
-    name: z.union([z.string().trim().max(255), z.literal(""), z.null()]).optional(),
-    lei: z.union([z.string().trim().max(32), z.literal(""), z.null()]).optional(),
-    url: z.union([z.string().trim().max(2048), z.literal(""), z.null()]).optional(),
-    createdAt: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-    expiredAt: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-    countryId: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-    cityId: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-    active: z.boolean().optional(),
-    isSegment: z.boolean().optional(),
-    parentId: z.union([z.string().trim(), z.literal(""), z.null()]).optional()
-  })
-  .refine(value => Object.keys(value).length > 0, {
-    message: "At least one field must be provided."
-  });
 
 type UpdateExchangeInput = z.infer<typeof updateExchangeSchema>;
 
@@ -93,7 +76,7 @@ export async function PATCH(
   }
 
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .update(schema.exchanges)
       .set({ ...updateData, updatedAt: sql`now()` })
       .where(eq(schema.exchanges.id, exchangeId))
@@ -131,7 +114,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Exchange id is required." }, { status: 400 });
   }
 
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({ id: schema.exchanges.id })
     .from(schema.exchanges)
     .where(eq(schema.exchanges.id, exchangeId))
@@ -142,7 +125,7 @@ export async function DELETE(
   }
 
   try {
-    await requireDatabase().delete(schema.exchanges).where(eq(schema.exchanges.id, exchangeId));
+    await requireEntityDatabase().delete(schema.exchanges).where(eq(schema.exchanges.id, exchangeId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete exchange.";
     console.error("[exchanges:delete] API error:", message);

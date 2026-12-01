@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { createCitySchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchCitiesFromDb, type CitiesQuery } from "./lib";
 import { parsePositiveInt, normalizeNullableString } from "@/lib/api-utils";
@@ -47,7 +48,7 @@ export async function GET(request: Request) {
 
       const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
 
-      const rows = (await requireDatabase().execute(sql`
+      const rows = (await requireEntityDatabase().execute(sql`
         SELECT ct.id, ct.name, ct.country_id AS "countryId", c.code AS "countryCode"
         FROM cities ct
         LEFT JOIN countries c ON c.id = ct.country_id
@@ -86,12 +87,6 @@ export async function GET(request: Request) {
   }
 }
 
-const createCitySchema = z.object({
-  name: z.string().trim().min(1).max(255),
-  countryId: z.string().trim().min(1),
-  timeZoneId: z.string().trim().min(1)
-});
-
 export async function POST(request: Request) {
   const auth = await routePolicy.authorize(request);
   if (auth.error) return auth.error;
@@ -111,7 +106,7 @@ export async function POST(request: Request) {
 
   let newId: string | null = null;
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .insert(schema.cities)
       .values({ name, countryId, timeZoneId })
       .returning({ id: schema.cities.id });

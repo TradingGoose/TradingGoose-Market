@@ -1,17 +1,11 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 
 /* ------------------------------------------------------------------ */
 /*  Shared PG-error and resolution helpers (used by route.ts & [id])  */
 /* ------------------------------------------------------------------ */
-
-export function extractPgErrorCode(error: unknown) {
-  if (!error || typeof error !== "object") return null;
-  const anyError = error as { code?: string; cause?: { code?: string } };
-  return anyError.code ?? anyError.cause?.code ?? null;
-}
 
 export function extractPgConstraint(error: unknown) {
   if (!error || typeof error !== "object") return null;
@@ -24,7 +18,7 @@ export async function resolveCurrencyId(value: string | null) {
   const trimmed = value.trim();
   if (!trimmed) return null;
 
-  const result = (await requireDatabase().execute(sql`
+  const result = (await requireEntityDatabase().execute(sql`
     SELECT id FROM currencies
     WHERE id = ${trimmed} OR code ILIKE ${trimmed}
     ORDER BY CASE WHEN id = ${trimmed} THEN 0 ELSE 1 END
@@ -39,7 +33,7 @@ export async function resolveExchId(value: string | null) {
   const trimmed = value.trim();
   if (!trimmed) return null;
 
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT id
     FROM exchanges
     WHERE id = ${trimmed}
@@ -54,7 +48,7 @@ export async function resolveMarketId(value: string | null) {
   const trimmed = value.trim();
   if (!trimmed) return null;
 
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT id
     FROM markets
     WHERE id = ${trimmed} OR code ILIKE ${trimmed}
@@ -75,7 +69,7 @@ export async function resolveExchIds(values: string[]) {
   );
   if (!tokens.length) return [] as string[];
 
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT id
     FROM exchanges
     WHERE id IN (${sql.join(tokens.map((token) => sql`${token}`), sql`, `)})
@@ -303,7 +297,7 @@ export async function fetchListingsFromDb(query: ListingsQuery) {
   if (!hasFilters && unfilteredListingCount && Date.now() - unfilteredListingCount.ts < UNFILTERED_COUNT_TTL) {
     totalPromise = Promise.resolve(unfilteredListingCount.total);
   } else {
-    totalPromise = (requireDatabase().execute(buildCountQuery(query, filters)) as Promise<{ total: number }[]>)
+    totalPromise = (requireEntityDatabase().execute(buildCountQuery(query, filters)) as Promise<{ total: number }[]>)
       .then((rows) => {
         const total = rows[0]?.total ?? 0;
         if (!hasFilters) unfilteredListingCount = { total, ts: Date.now() };
@@ -314,7 +308,7 @@ export async function fetchListingsFromDb(query: ListingsQuery) {
   const [total, rowsFromDb] = await Promise.all([
     totalPromise,
 
-    requireDatabase().execute(sql`
+    requireEntityDatabase().execute(sql`
       SELECT
         l.id,
         l.base,
@@ -352,7 +346,7 @@ export async function fetchListingsFromDb(query: ListingsQuery) {
       LEFT JOIN countries c ON c.id = pm.country_id
       LEFT JOIN markets mk ON mk.id = l.market_id
       ${whereClause}
-      ORDER BY l.rank DESC, l.base ASC
+      ORDER BY l.rank DESC, l.base ASC, l.id
       LIMIT ${query.pageSize}
       OFFSET ${offset}
     `) as Promise<(Omit<ListingRow, "secondaryExchDetails" | "marketId" | "marketCode" | "marketName"> & {
@@ -370,7 +364,7 @@ export async function fetchListingsFromDb(query: ListingsQuery) {
 }
 
 export async function fetchListingsForExport() {
-  const rowsFromDb = (await requireDatabase().execute(sql`
+  const rowsFromDb = (await requireEntityDatabase().execute(sql`
     SELECT
       l.id,
       l.base,

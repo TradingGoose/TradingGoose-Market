@@ -35,8 +35,8 @@ const expectedKeyedRoutes = [
 ] as const;
 
 describe("Market route manifest", () => {
-  test("is a unique finite 85-row inventory", () => {
-    assert.equal(MARKET_API_ROUTE_MANIFEST.length, 85);
+  test("is a unique finite 86-row inventory", () => {
+    assert.equal(MARKET_API_ROUTE_MANIFEST.length, 86);
     assert.equal(
       new Set(MARKET_API_ROUTE_MANIFEST.map((descriptor) => descriptor.path)).size,
       MARKET_API_ROUTE_MANIFEST.length,
@@ -80,6 +80,7 @@ describe("Market route manifest", () => {
       ["/api/account/profile/image", ["POST|DELETE", "customer-session", "browser"]],
       ["/api/admin/api-keys", ["GET|POST", "system-admin-session", "browser"]],
       ["/api/admin/api-keys/[id]", ["DELETE", "system-admin-session", "browser"]],
+      ["/api/admin/agent-mcp", ["POST", "private-admin-key", "protocol"]],
       ["/api/admin/api-usage", ["GET", "system-admin-session", "browser"]],
       ["/api/auth/sign-up/email", ["POST", "auth-public-same-origin", "auth"]],
       ["/api/auth/sign-in/email", ["POST", "auth-public-same-origin", "auth"]],
@@ -117,8 +118,8 @@ describe("Market route manifest", () => {
       expected.set(`/api/${name}/[id]`, ["PATCH|DELETE", "system-admin-session", "entity"]);
       expected.set(`/api/${name}/export`, ["GET|HEAD", "system-admin-session", "entity"]);
     }
-    expected.set("/api/market-hours", ["GET|HEAD", "system-admin-session", "entity"]);
-    expected.set("/api/market-hours/[id]", ["DELETE", "system-admin-session", "entity"]);
+    expected.set("/api/market-hours", ["GET|HEAD|POST", "system-admin-session", "entity"]);
+    expected.set("/api/market-hours/[id]", ["PATCH|DELETE", "system-admin-session", "entity"]);
     expected.set("/api/market-hours/export", ["GET|HEAD", "system-admin-session", "entity"]);
     for (const name of [
       "chain-icon",

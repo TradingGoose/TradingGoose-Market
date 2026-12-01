@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 
 export type ChainRow = {
@@ -45,13 +45,13 @@ export async function fetchChainsFromDb(query: ChainsQuery) {
   const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
   const offset = (query.page - 1) * query.pageSize;
 
-  const [{ total }] = (await requireDatabase().execute(sql`
+  const [{ total }] = (await requireEntityDatabase().execute(sql`
     SELECT COUNT(*)::int AS total
     FROM chains c
     ${whereClause}
   `)) as { total: number }[];
 
-  const rowsFromDb = (await requireDatabase().execute(sql`
+  const rowsFromDb = (await requireEntityDatabase().execute(sql`
     SELECT
       c.id,
       c.code,
@@ -60,7 +60,7 @@ export async function fetchChainsFromDb(query: ChainsQuery) {
       c.updated_at AS "updatedAt"
     FROM chains c
     ${whereClause}
-    ORDER BY c.code ASC
+    ORDER BY c.code ASC, c.id
     LIMIT ${query.pageSize}
     OFFSET ${offset}
   `)) as (Omit<ChainRow, "updatedAt"> & { updatedAt: string | Date | null })[];
@@ -74,7 +74,7 @@ export async function fetchChainsFromDb(query: ChainsQuery) {
 }
 
 export async function fetchChainsForExport() {
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT
       c.code,
       c.name

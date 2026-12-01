@@ -2,15 +2,16 @@
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
-import { EllipsisVerticalIcon, Trash2 } from 'lucide-react'
+import { EllipsisVerticalIcon, Pencil, Trash2 } from 'lucide-react'
 import { MarketHourRow } from './types'
 
 type MarketHourRowActionsProps = {
   row: MarketHourRow
+  onEdit: (row: MarketHourRow) => void
   onDelete?: (row: MarketHourRow) => void
 }
 
-export function MarketHourRowActions({ row, onDelete }: MarketHourRowActionsProps) {
+export function MarketHourRowActions({ row, onEdit, onDelete }: MarketHourRowActionsProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -20,6 +21,10 @@ export function MarketHourRowActions({ row, onDelete }: MarketHourRowActionsProp
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end'>
         <DropdownMenuGroup>
+          <DropdownMenuItem onSelect={() => onEdit(row)}>
+            <Pencil className='size-4' aria-hidden='true' />
+            <span>Edit</span>
+          </DropdownMenuItem>
           <DropdownMenuItem
             className='text-destructive focus:text-destructive'
             onSelect={() => {

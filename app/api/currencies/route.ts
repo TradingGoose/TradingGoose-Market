@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
+import { createCurrencySchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchCurrenciesFromDb, type CurrenciesQuery } from "./lib";
 import { parsePositiveInt } from "@/lib/api-utils";
@@ -43,7 +44,7 @@ export async function GET(request: Request) {
 
       const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
 
-      const rows = (await requireDatabase().execute(sql`
+      const rows = (await requireEntityDatabase().execute(sql`
         SELECT id, code, name, icon_url AS "iconUrl"
         FROM currencies
         ${whereClause}
@@ -78,12 +79,6 @@ export async function GET(request: Request) {
   }
 }
 
-const createCurrencySchema = z.object({
-  code: z.string().trim().min(1).max(16),
-  name: z.string().trim().min(1).max(255),
-  iconUrl: z.union([z.string().url().trim(), z.literal(""), z.null()]).optional()
-});
-
 export async function POST(request: Request) {
   const auth = await routePolicy.authorize(request);
   if (auth.error) return auth.error;
@@ -113,7 +108,7 @@ export async function POST(request: Request) {
 
   let newId: string | null = null;
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .insert(schema.currencies)
       .values({ code, name, iconUrl })
       .returning({ id: schema.currencies.id });

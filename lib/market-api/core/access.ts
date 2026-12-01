@@ -93,8 +93,65 @@ export async function handleKeyedMarketRoute(
   }
 
   const rawKey = request.headers.get("x-api-key") ?? "";
-  const permission =
-    descriptor.access === "public-read" ? "market.public" : "market.private";
+  const mapping = await verifyMarketKey(rawKey, descriptor.access === "public-read" ? "public" : "private");
+  if (mapping instanceof Response) return mapping;
+
+  const attribution = parseMarketAppAttribution(request.headers);
+  try {
+    if (mapping.keyClass === "public") {
+      const admitted = await admitPublicRequest({
+        request,
+        descriptor,
+        rawKey,
+        keyId: mapping.id,
+        userId: mapping.userId,
+        attribution,
+      });
+      if (admitted.response) return admitted.response;
+      return completeAdmittedRequest(admitted.eventId, () =>
+        handler(createApiContext(sanitizeHandlerRequest(request)), admitted.actor),
+      );
+    }
+    if (!mapping.adminGrantId) {
+      return jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN");
+    }
+    const bufferedRequest = await bufferPrivateRequestBody(request);
+    const database = requireDatabase();
+    const authorize = (tx: MarketTransaction) => authorizePrivateKey(tx, mapping);
+    const eventId = await database.transaction(async (tx) => {
+      const actor = await authorize(tx);
+      return insertMarketUsageAdmission({
+        tx,
+        actor,
+        descriptor,
+        method: "POST",
+        stripeSubscriptionId: null,
+        billingMode: "disabled",
+        rateUsdPer1000Reads: null,
+        billableCostUsd: null,
+        attribution,
+        admittedAt: await databaseNow(tx),
+      });
+    });
+    return completeAdmittedRequest(eventId, () => database.transaction(async (tx) => {
+      const actor = await authorize(tx).catch((error: unknown) => {
+        if (error instanceof AccessResponseError) throw error;
+        throw new AccessResponseError(admissionUnavailable());
+      });
+      return handler(createApiContext(sanitizeHandlerRequest(bufferedRequest), tx), actor);
+    }));
+  } catch (error) {
+    if (error instanceof AccessResponseError) return error.response;
+    console.error("Market API admission failed", {
+      routeId: descriptor.id,
+      errorClass: error instanceof Error ? error.name : "UnknownError",
+    });
+    return admissionUnavailable();
+  }
+}
+
+async function verifyMarketKey(rawKey: string, requiredClass: "public" | "private") {
+  const permission = requiredClass === "public" ? "market.public" : "market.private";
   let verification;
   try {
     const provider = getMarketKeyProvider();
@@ -127,11 +184,9 @@ export async function handleKeyedMarketRoute(
     );
   }
 
-  let database: ReturnType<typeof requireDatabase>;
   let mappings: Array<typeof marketApiKeys.$inferSelect>;
   try {
-    database = requireDatabase();
-    mappings = await database
+    mappings = await requireDatabase()
       .select()
       .from(marketApiKeys)
       .where(eq(marketApiKeys.unkeyKeyId, verification.keyId))
@@ -140,7 +195,6 @@ export async function handleKeyedMarketRoute(
     return admissionUnavailable();
   }
   const mapping = mappings[0];
-  const requiredClass = descriptor.access === "public-read" ? "public" : "private";
   if (
     mappings.length !== 1 ||
     !mapping ||
@@ -150,65 +204,42 @@ export async function handleKeyedMarketRoute(
   ) {
     return jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN");
   }
+  return mapping;
+}
 
-  const attribution = parseMarketAppAttribution(request.headers);
+export type VerifiedAdminToolCall = { actor: MarketApiActor; tx: MarketTransaction };
+export type RunAdminTool = <T>(work: (call: VerifiedAdminToolCall) => Promise<T>) => Promise<T>;
+
+export async function authenticateAdminMcp(request: Request): Promise<RunAdminTool | Response> {
+  const token = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+  if (!token) return jsonError("Bearer token is required", 401, "API_KEY_REQUIRED");
+
+  const mapping = await verifyMarketKey(token, "private");
+  if (mapping instanceof Response) return mapping;
+
+  const database = requireDatabase();
+  const authorize = (tx: MarketTransaction) => authorizePrivateKey(tx, mapping);
   try {
-    if (mapping.keyClass === "public") {
-      const admitted = await admitPublicRequest({
-        request,
-        descriptor,
-        rawKey,
-        keyId: mapping.id,
-        userId: mapping.userId,
-        attribution,
-      });
-      if (admitted.response) return admitted.response;
-      return completeAdmittedRequest(admitted.eventId, () =>
-        handler(createApiContext(sanitizeHandlerRequest(request)), admitted.actor),
-      );
-    }
-    if (!mapping.adminGrantId) {
-      return jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN");
-    }
-    const bufferedRequest = await bufferPrivateRequestBody(request);
-    const grantId = mapping.adminGrantId;
-    const authorize = async (tx: MarketTransaction) => {
-      await withBoundedLockAcquisition(tx, async () => {
-        await acquireAdminGrantLock(tx, grantId);
-        await acquireApiKeyLock(tx, mapping.id);
-      });
-      return reloadAuthorizedPrivateKey(tx, mapping, grantId);
-    };
-    const eventId = await database.transaction(async (tx) => {
-      const actor = await authorize(tx);
-      return insertMarketUsageAdmission({
-        tx,
-        actor,
-        descriptor,
-        method: "POST",
-        stripeSubscriptionId: null,
-        billingMode: "disabled",
-        rateUsdPer1000Reads: null,
-        billableCostUsd: null,
-        attribution,
-        admittedAt: await databaseNow(tx),
-      });
-    });
-    return completeAdmittedRequest(eventId, () => database.transaction(async (tx) => {
-      const actor = await authorize(tx).catch((error: unknown) => {
-        if (error instanceof AccessResponseError) throw error;
-        throw new AccessResponseError(admissionUnavailable());
-      });
-      return handler(createApiContext(sanitizeHandlerRequest(bufferedRequest), tx), actor);
-    }));
+    await database.transaction(authorize);
   } catch (error) {
-    if (error instanceof AccessResponseError) return error.response;
-    console.error("Market API admission failed", {
-      routeId: descriptor.id,
-      errorClass: error instanceof Error ? error.name : "UnknownError",
-    });
-    return admissionUnavailable();
+    return error instanceof AccessResponseError ? error.response : admissionUnavailable();
   }
+  return (work) => database.transaction(async (tx) => work({ actor: await authorize(tx), tx }));
+}
+
+async function authorizePrivateKey(
+  tx: MarketTransaction,
+  mapping: typeof marketApiKeys.$inferSelect,
+) {
+  const grantId = mapping.adminGrantId;
+  if (!grantId) {
+    throw new AccessResponseError(jsonError("API key is not authorized", 403, "API_KEY_FORBIDDEN"));
+  }
+  await withBoundedLockAcquisition(tx, async () => {
+    await acquireAdminGrantLock(tx, grantId);
+    await acquireApiKeyLock(tx, mapping.id);
+  });
+  return reloadAuthorizedPrivateKey(tx, mapping, grantId);
 }
 
 async function reloadAuthorizedPrivateKey(

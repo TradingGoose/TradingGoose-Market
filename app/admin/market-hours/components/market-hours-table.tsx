@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { CheckIcon, ChevronsUpDownIcon, FileTextIcon, Loader2, Trash2, UploadIcon } from 'lucide-react'
+import { CheckIcon, ChevronsUpDownIcon, FileTextIcon, Loader2, PlusIcon, Trash2, UploadIcon } from 'lucide-react'
 
 import type { ColumnFiltersState, PaginationState, RowData } from '@tanstack/react-table'
 import {
@@ -18,6 +18,7 @@ import {
 
 import { MarketHourRow } from './types'
 import { buildMarketHoursColumns } from './market-hours-columns'
+import { MarketHoursEditDialog } from './market-hours-edit-dialog'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -74,6 +75,7 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
   const [marketLoading, setMarketLoading] = useState(false)
   const [marketError, setMarketError] = useState<string | null>(null)
   const [pageSizeOpen, setPageSizeOpen] = useState(false)
+  const [editor, setEditor] = useState<MarketHourRow | 'create' | null>(null)
   const [deletingRow, setDeletingRow] = useState<MarketHourRow | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
@@ -262,7 +264,7 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
 
   const pageCount = isRemote ? Math.ceil(remoteTotal / pagination.pageSize) : undefined
 
-  const columns = useMemo(() => buildMarketHoursColumns(setDeletingRow), [])
+  const columns = useMemo(() => buildMarketHoursColumns(setEditor, setDeletingRow), [])
 
   // TanStack Table intentionally returns non-memoizable functions that own the table state machine.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -423,6 +425,10 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
                   </PopoverContent>
                 </Popover>
               </div>
+              <Button onClick={() => setEditor('create')}>
+                <PlusIcon className='size-4' aria-hidden='true' />
+                Add Market Hours
+              </Button>
               <Button
                 className='bg-primary/10 text-primary hover:bg-primary/20 focus-visible:ring-primary/20 dark:focus-visible:ring-primary/40'
                 onClick={() => void exportToJSON()}
@@ -458,6 +464,22 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
           />
         </div>
       </div>
+      {editor && (
+        <MarketHoursEditDialog
+          row={editor === 'create' ? null : editor}
+          onClose={() => setEditor(null)}
+          onSave={saved => {
+            if (editor === 'create') {
+              setTableData(prev => [saved, ...(isRemote ? prev.slice(0, pagination.pageSize - 1) : prev)])
+              setRemoteTotal(prev => prev + 1)
+              setPagination(prev => ({ ...prev, pageIndex: 0 }))
+            } else {
+              setTableData(prev => prev.map(row => row.id === saved.id ? saved : row))
+            }
+            setEditor(null)
+          }}
+        />
+      )}
       <AlertDialog
         open={deletingRow !== null}
         onOpenChange={open => {

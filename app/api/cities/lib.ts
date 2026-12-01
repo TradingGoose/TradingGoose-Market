@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 
 export type CityRow = {
@@ -65,7 +65,7 @@ export async function fetchCitiesFromDb(query: CitiesQuery) {
   const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
   const offset = (query.page - 1) * query.pageSize;
 
-  const [{ total }] = (await requireDatabase().execute(sql`
+  const [{ total }] = (await requireEntityDatabase().execute(sql`
     SELECT COUNT(*)::int AS total
     FROM cities ct
     LEFT JOIN countries c ON c.id = ct.country_id
@@ -73,7 +73,7 @@ export async function fetchCitiesFromDb(query: CitiesQuery) {
     ${whereClause}
   `)) as { total: number }[];
 
-  const rowsFromDb = (await requireDatabase().execute(sql`
+  const rowsFromDb = (await requireEntityDatabase().execute(sql`
     SELECT
       ct.id,
       ct.name,
@@ -90,7 +90,7 @@ export async function fetchCitiesFromDb(query: CitiesQuery) {
     LEFT JOIN countries c ON c.id = ct.country_id
     LEFT JOIN time_zones tz ON tz.id = ct.time_zone_id
     ${whereClause}
-    ORDER BY ct.name ASC
+    ORDER BY ct.name ASC, ct.id
     LIMIT ${query.pageSize}
     OFFSET ${offset}
   `)) as (Omit<CityRow, "updatedAt"> & { updatedAt: string | Date | null })[];
@@ -114,7 +114,7 @@ function buildCityId(countryCode: string | null, cityName: string) {
 }
 
 export async function fetchCitiesForExport() {
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT
       ct.name,
       c.code AS "countryCode",

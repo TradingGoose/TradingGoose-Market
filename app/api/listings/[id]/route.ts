@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { updateListingSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { deleteFile, extractStorageKey } from "@uploads/core/storage-client";
 import {
   fetchListingsFromDb,
-  extractPgErrorCode,
   extractPgConstraint,
   resolveCurrencyId,
   resolveExchId,
@@ -16,35 +16,10 @@ import {
   resolveExchIds
 } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
-import { normalizeNullableString } from "@/lib/api-utils";
+import { normalizeNullableString, extractPgErrorCode } from "@/lib/api-utils";
 
 
 const routePolicy = createSystemAdminRoutePolicy("/api/listings/[id]");
-
-const iconUrlSchema = z.union([
-  z.string().trim().url(),
-  z.string().trim().regex(/^(\/|api\/files\/serve\/|icons\/)/i),
-  z.literal(""),
-  z.null()
-]);
-
-const updateListingSchema = z
-  .object({
-    base: z.string().trim().min(1).max(64).optional(),
-    quote: z.union([z.string().trim().max(32), z.literal(""), z.null()]).optional(),
-    name: z.union([z.string().trim().max(255), z.literal(""), z.null()]).optional(),
-    marketId: z.union([z.string().trim().min(1), z.literal(""), z.null()]).optional(),
-    primaryExchId: z.union([z.string().trim().min(1), z.literal(""), z.null()]).optional(),
-    secondaryExchIds: z.array(z.string().trim().min(1)).max(50).optional(),
-    active: z.boolean().optional(),
-    assetClass: z
-      .enum(["stock", "etf", "indice", "mutualfund", "future"])
-      .optional(),
-    iconUrl: iconUrlSchema.optional()
-  })
-  .refine((value) => Object.keys(value).length > 0, {
-    message: "At least one field must be provided."
-  });
 
 type UpdateListingInput = z.infer<typeof updateListingSchema>;
 
@@ -79,7 +54,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const updateData: Record<string, unknown> = {};
 
   // Load existing row (for cleanup, fall back to 404 below if not found)
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({
       iconUrl: schema.listings.iconUrl,
       base: schema.listings.base,
@@ -178,7 +153,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const nextAssetClass = (updateData.assetClass as string | undefined) ?? existingRow.assetClass;
 
   if (nextPrimaryExchId) {
-    const duplicate = (await requireDatabase().execute(sql`
+    const duplicate = (await requireEntityDatabase().execute(sql`
       SELECT id
       FROM listings
       WHERE base = ${nextBase}
@@ -202,7 +177,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .update(schema.listings)
       .set({ ...updateData, updatedAt: sql`now()` })
       .where(eq(schema.listings.id, listingId))
@@ -254,7 +229,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Listing id is required." }, { status: 400 });
   }
 
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({ iconUrl: schema.listings.iconUrl })
     .from(schema.listings)
     .where(eq(schema.listings.id, listingId))
@@ -265,7 +240,7 @@ export async function DELETE(
   }
 
   try {
-    await requireDatabase().delete(schema.listings).where(eq(schema.listings.id, listingId));
+    await requireEntityDatabase().delete(schema.listings).where(eq(schema.listings.id, listingId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete listing.";
     console.error("[listings:delete] API error:", message);

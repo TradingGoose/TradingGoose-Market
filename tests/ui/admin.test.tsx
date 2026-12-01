@@ -61,6 +61,13 @@ function DataTableFixture({
 
 const marketHour: MarketHourRow = {
   id: "hours_1",
+  storedMarketId: null,
+  exchId: null,
+  hours: {
+    sessions: { sunday: [], monday: [{ start: "00:00:00", end: "24:00:00", state: "market" }], tuesday: [], wednesday: [], thursday: [], friday: [], saturday: [] },
+    holidays: ["12/25/2026"],
+    earlyCloses: { "12/24/2026": "13:00" }
+  },
   countryId: "country_1",
   countryCode: "US",
   countryName: "United States",
@@ -76,8 +83,8 @@ const marketHour: MarketHourRow = {
   timeZoneName: "America/New_York",
   timeZoneOffset: "-05:00",
   timeZoneOffsetDst: "-04:00",
-  sessionsCount: 5,
-  holidaysCount: 10,
+  sessionsCount: 1,
+  holidaysCount: 1,
   updatedAt: "2026-07-19T12:00:00.000Z",
 };
 
@@ -206,7 +213,7 @@ describe("Studio-shaped admin table and dialog behavior", () => {
     expect((screen.getByLabelText(/Name/) as HTMLInputElement).value).toBe("United States");
   });
 
-  it("confirms the sole Market Hours mutation and retains list state when canceled", async () => {
+  it("offers Market Hours creation and editing and confirms deletion before changing the list", async () => {
     const interaction = userEvent.setup();
     const request = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", request);
@@ -214,10 +221,10 @@ describe("Studio-shaped admin table and dialog behavior", () => {
     render(<MarketHoursTable data={[marketHour]} totalCount={1} />);
 
     expect(screen.getByRole("button", { name: "Export JSON" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /add market hours/i })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: /edit/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /add market hours/i })).toBeTruthy();
     const actions = screen.getByRole("button", { name: "Market hour actions" });
     await interaction.click(actions);
+    expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeTruthy();
     await interaction.click(await screen.findByRole("menuitem", { name: "Delete" }));
 
     const confirmation = await screen.findByRole("alertdialog");

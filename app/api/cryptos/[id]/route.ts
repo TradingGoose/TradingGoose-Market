@@ -1,31 +1,16 @@
 import { NextResponse } from "next/server";
 import { eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { updateCryptoSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchCryptosFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
 const routePolicy = createSystemAdminRoutePolicy("/api/cryptos/[id]");
-
-const contractAddressSchema = z.object({
-  chainId: z.string().trim().min(1),
-  address: z.string().trim().max(255).optional(),
-  contractType: z.string().trim().max(255).optional()
-});
-
-const updateCryptoSchema = z
-  .object({
-    code: z.string().trim().min(1).max(16).optional(),
-    name: z.string().trim().min(1).max(255).optional(),
-    contractAddresses: z.array(contractAddressSchema).min(1).optional(),
-    active: z.boolean().optional(),
-    iconUrl: z.union([z.string().url().trim(), z.literal(""), z.null()]).optional()
-  })
-  .refine(value => Object.keys(value).length > 0, { message: "At least one field must be provided." });
 
 type UpdateCryptoInput = z.infer<typeof updateCryptoSchema>;
 
@@ -47,7 +32,7 @@ function normalizeContractAddresses(contracts: { chainId: string; address?: stri
 async function ensureChainsExist(chainIds: string[]) {
   if (!chainIds.length) return true;
   const uniqueIds = Array.from(new Set(chainIds));
-  const rows = await requireDatabase()
+  const rows = await requireEntityDatabase()
     .select({ id: schema.chains.id })
     .from(schema.chains)
     .where(inArray(schema.chains.id, uniqueIds));
@@ -113,7 +98,7 @@ export async function PATCH(
   }
 
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .update(schema.cryptos)
       .set({ ...updateData, updatedAt: sql`now()` })
       .where(eq(schema.cryptos.id, cryptoId))
@@ -151,7 +136,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Crypto id is required." }, { status: 400 });
   }
 
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({ id: schema.cryptos.id })
     .from(schema.cryptos)
     .where(eq(schema.cryptos.id, cryptoId))
@@ -162,7 +147,7 @@ export async function DELETE(
   }
 
   try {
-    await requireDatabase().delete(schema.cryptos).where(eq(schema.cryptos.id, cryptoId));
+    await requireEntityDatabase().delete(schema.cryptos).where(eq(schema.cryptos.id, cryptoId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete crypto.";
     console.error("[cryptos:delete] API error:", message);

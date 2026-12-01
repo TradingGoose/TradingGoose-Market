@@ -1,24 +1,16 @@
 import { NextResponse } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { updateTimeZoneSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchTimeZonesFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
 const routePolicy = createSystemAdminRoutePolicy("/api/time-zones/[id]");
-
-const updateTimeZoneSchema = z
-  .object({
-    name: z.string().trim().min(1).max(255).optional(),
-    offset: z.string().trim().min(1).max(32).optional(),
-    offsetDst: z.string().trim().min(1).max(32).nullable().optional(),
-    observesDst: z.boolean().optional()
-  })
-  .refine(value => Object.keys(value).length > 0, { message: "At least one field must be provided." });
 
 type UpdateTimeZoneInput = z.infer<typeof updateTimeZoneSchema>;
 
@@ -84,7 +76,7 @@ export async function PATCH(
   }
 
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .update(schema.timeZones)
       .set({ ...updateData, updatedAt: sql`now()` })
       .where(eq(schema.timeZones.id, timeZoneId))
@@ -131,7 +123,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Time zone id is required." }, { status: 400 });
   }
 
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({ id: schema.timeZones.id })
     .from(schema.timeZones)
     .where(eq(schema.timeZones.id, timeZoneId))
@@ -142,7 +134,7 @@ export async function DELETE(
   }
 
   try {
-    await requireDatabase().delete(schema.timeZones).where(eq(schema.timeZones.id, timeZoneId));
+    await requireEntityDatabase().delete(schema.timeZones).where(eq(schema.timeZones.id, timeZoneId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete time zone.";
     console.error("[time-zones:delete] API error:", message);

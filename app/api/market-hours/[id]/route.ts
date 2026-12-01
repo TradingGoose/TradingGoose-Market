@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
+import { saveMarketHours } from "../lib";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
@@ -22,7 +23,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Market hour id is required." }, { status: 400 });
   }
 
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({ id: schema.marketHours.id })
     .from(schema.marketHours)
     .where(eq(schema.marketHours.id, marketHourId))
@@ -33,7 +34,7 @@ export async function DELETE(
   }
 
   try {
-    await requireDatabase().delete(schema.marketHours).where(eq(schema.marketHours.id, marketHourId));
+    await requireEntityDatabase().delete(schema.marketHours).where(eq(schema.marketHours.id, marketHourId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete market hour.";
     console.error("[market-hours:delete] API error:", message);
@@ -43,9 +44,14 @@ export async function DELETE(
   return NextResponse.json({ data: { id: marketHourId } });
 }
 
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await routePolicy.authorize(request);
+  if (auth.error) return auth.error;
+  return saveMarketHours(request, (await params).id);
+}
+
 export const OPTIONS = routePolicy.options;
 export const GET = routePolicy.get;
 export const HEAD = routePolicy.rejectHead;
 export const POST = routePolicy.post;
 export const PUT = routePolicy.put;
-export const PATCH = routePolicy.patch;

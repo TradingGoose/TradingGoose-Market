@@ -1,28 +1,16 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { updateMarketSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchMarketsFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
 const routePolicy = createSystemAdminRoutePolicy("/api/markets/[id]");
-
-const updateMarketSchema = z
-  .object({
-    code: z.string().trim().min(1).max(16).optional(),
-    name: z.string().trim().min(1).max(255).optional(),
-    countryId: z.union([z.string().trim().min(1), z.literal(""), z.null()]).optional(),
-    cityId: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-    timeZoneId: z.union([z.string().trim(), z.literal(""), z.null()]).optional(),
-    url: z.union([z.string().trim().max(2048), z.literal(""), z.null()]).optional()
-  })
-  .refine(value => Object.keys(value).length > 0, {
-    message: "At least one field must be provided."
-  });
 
 type UpdateMarketInput = z.infer<typeof updateMarketSchema>;
 
@@ -66,7 +54,7 @@ export async function PATCH(
   }
 
   try {
-    const result = await requireDatabase()
+    const result = await requireEntityDatabase()
       .update(schema.markets)
       .set({ ...updateData })
       .where(eq(schema.markets.id, marketId))
@@ -104,7 +92,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Market id is required." }, { status: 400 });
   }
 
-  const existing = (await requireDatabase()
+  const existing = (await requireEntityDatabase()
     .select({ id: schema.markets.id })
     .from(schema.markets)
     .where(eq(schema.markets.id, marketId))
@@ -115,7 +103,7 @@ export async function DELETE(
   }
 
   try {
-    await requireDatabase().delete(schema.markets).where(eq(schema.markets.id, marketId));
+    await requireEntityDatabase().delete(schema.markets).where(eq(schema.markets.id, marketId));
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete market.";
     console.error("[markets:delete] API error:", message);

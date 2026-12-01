@@ -32,3 +32,9 @@ export function parseBoolean(value?: string | null) {
   if (value === "false") return false;
   return undefined;
 }
+
+export function extractPgErrorCode(error: unknown) {
+  if (!error || typeof error !== "object") return null;
+  const anyError = error as { code?: string; cause?: { code?: string } };
+  return anyError.code ?? anyError.cause?.code ?? null;
+}

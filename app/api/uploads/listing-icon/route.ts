@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import mime from "mime";
 
 import { schema } from "@tradinggoose/db";
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { deleteFile, extractStorageKey, uploadFileWithKey } from "@uploads/core/storage-client";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unsupported file type." }, { status: 415 });
   }
 
-  const [listing] = (await requireDatabase()
+  const [listing] = (await requireEntityDatabase()
     .select({
       id: schema.listings.id,
       iconUrl: schema.listings.iconUrl
@@ -80,7 +80,7 @@ export async function POST(request: Request) {
   );
 
   // persist iconUrl on listing
-  await requireDatabase()
+  await requireEntityDatabase()
     .update(schema.listings)
     .set({
       iconUrl: uploaded.path,

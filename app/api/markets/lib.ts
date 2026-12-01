@@ -1,6 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 
-import { requireDatabase } from "@/lib/db/runtime";
+import { requireEntityDatabase } from "@/lib/db/entity";
 
 
 export type MarketRow = {
@@ -83,7 +83,7 @@ export async function fetchMarketsFromDb(query: MarketsQuery) {
   const whereClause = filters.length ? sql`WHERE ${sql.join(filters, sql` AND `)}` : sql``;
   const offset = (query.page - 1) * query.pageSize;
 
-  const [{ total }] = (await requireDatabase().execute(sql`
+  const [{ total }] = (await requireEntityDatabase().execute(sql`
     SELECT COUNT(*)::int AS total
     FROM markets m
     LEFT JOIN countries c ON c.id = m.country_id
@@ -92,7 +92,7 @@ export async function fetchMarketsFromDb(query: MarketsQuery) {
     ${whereClause}
   `)) as { total: number }[];
 
-  const rowsFromDb = (await requireDatabase().execute(sql`
+  const rowsFromDb = (await requireEntityDatabase().execute(sql`
     SELECT
       m.id,
       m.code,
@@ -121,7 +121,7 @@ export async function fetchMarketsFromDb(query: MarketsQuery) {
 }
 
 export async function fetchMarketsForExport() {
-  const rows = (await requireDatabase().execute(sql`
+  const rows = (await requireEntityDatabase().execute(sql`
     SELECT
       m.code,
       m.name,
