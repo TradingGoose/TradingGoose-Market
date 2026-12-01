@@ -5,6 +5,7 @@ import { updateExchangeSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
 import { requireEntityDatabase } from "@/lib/db/entity";
+import { withMarketHoursWriteLock } from "@/lib/db/locks";
 
 import { fetchExchangesFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
@@ -114,18 +115,12 @@ export async function DELETE(
     return NextResponse.json({ error: "Exchange id is required." }, { status: 400 });
   }
 
-  const existing = (await requireEntityDatabase()
-    .select({ id: schema.exchanges.id })
-    .from(schema.exchanges)
-    .where(eq(schema.exchanges.id, exchangeId))
-    .limit(1)) as { id: string }[];
-
-  if (!existing.length) {
-    return NextResponse.json({ error: "Exchange not found." }, { status: 404 });
-  }
-
   try {
-    await requireEntityDatabase().delete(schema.exchanges).where(eq(schema.exchanges.id, exchangeId));
+    const [deleted] = await withMarketHoursWriteLock(async tx => {
+      await tx.update(schema.marketHours).set({ exchId: null }).where(eq(schema.marketHours.exchId, exchangeId));
+      return tx.delete(schema.exchanges).where(eq(schema.exchanges.id, exchangeId)).returning({ id: schema.exchanges.id });
+    });
+    if (!deleted) return NextResponse.json({ error: "Exchange not found." }, { status: 404 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete exchange.";
     console.error("[exchanges:delete] API error:", message);

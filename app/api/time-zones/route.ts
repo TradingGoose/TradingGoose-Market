@@ -68,6 +68,7 @@ export async function GET(request: Request) {
     const query: TimeZonesQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       name,
       offset

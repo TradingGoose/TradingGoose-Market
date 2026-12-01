@@ -4,12 +4,15 @@ import { createMarketHoursSchema, updateMarketHoursSchema, type MarketHoursInput
 
 import { extractPgErrorCode } from "@/lib/api-utils";
 import { requireEntityDatabase } from "@/lib/db/entity";
+import { withMarketHoursWriteLock } from "@/lib/db/locks";
 
 
 export type MarketHourRow = {
   id: string;
   storedMarketId: string | null;
   exchId: string | null;
+  exchangeMic: string | null;
+  exchangeName: string | null;
   countryId: string | null;
   countryCode: string | null;
   countryName: string | null;
@@ -21,6 +24,7 @@ export type MarketHourRow = {
   assetClass: string | null;
   listingId: string | null;
   listingBase: string | null;
+  listingName: string | null;
   timeZoneId: string;
   timeZoneName: string | null;
   timeZoneOffset: string | null;
@@ -130,6 +134,8 @@ export async function fetchMarketHoursFromDb(query: MarketHoursQuery, db = requi
       mh.id,
       mh.market_id AS "storedMarketId",
       mh.exch_id AS "exchId",
+      ex.mic AS "exchangeMic",
+      ex.name AS "exchangeName",
       mh.country_id AS "countryId",
       c.code AS "countryCode",
       c.name AS "countryName",
@@ -141,6 +147,7 @@ export async function fetchMarketHoursFromDb(query: MarketHoursQuery, db = requi
       mh.asset_class AS "assetClass",
       mh.listing_id AS "listingId",
       l.base AS "listingBase",
+      l.name AS "listingName",
       mh.time_zone_id AS "timeZoneId",
       tz.name AS "timeZoneName",
       tz.offset AS "timeZoneOffset",
@@ -156,6 +163,7 @@ export async function fetchMarketHoursFromDb(query: MarketHoursQuery, db = requi
       COALESCE(jsonb_array_length(mh.hours -> 'holidays'), 0) AS "holidaysCount",
       mh.updated_at AS "updatedAt"
     FROM market_hours mh
+    LEFT JOIN exchanges ex ON ex.id = mh.exch_id
     LEFT JOIN countries c ON c.id = mh.country_id
     LEFT JOIN markets mk ON mk.id = mh.market_id
     LEFT JOIN listings l ON l.id = mh.listing_id
@@ -318,9 +326,7 @@ export async function saveMarketHours(request: Request, id?: string) {
   const changes = parsed.data;
   const table = schema.marketHours;
   try {
-    return await requireEntityDatabase().transaction(async tx => {
-      // A target can occupy both regional scopes, and may have no row to lock yet.
-      await tx.execute(sql`LOCK TABLE ${table} IN SHARE ROW EXCLUSIVE MODE`);
+    return await withMarketHoursWriteLock(async tx => {
       const [existing] = id === undefined ? [] : await tx.select().from(table).where(eq(table.id, id));
       if (id !== undefined && !existing) return Response.json({ error: "Market hour not found." }, { status: 404 });
 

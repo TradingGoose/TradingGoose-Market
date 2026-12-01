@@ -135,6 +135,7 @@ export interface ListingInfo {
 export type ListingsQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   assetClass?: string;
   base?: string;
@@ -146,6 +147,7 @@ export type ListingsQuery = {
 };
 
 function buildFilters({
+  exactId,
   id,
   assetClass,
   base,
@@ -156,6 +158,7 @@ function buildFilters({
   active
 }: ListingsQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`l.id = ${exactId}`);
   if (id) {
     filters.push(
       sql`(

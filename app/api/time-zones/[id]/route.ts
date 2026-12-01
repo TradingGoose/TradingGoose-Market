@@ -5,6 +5,7 @@ import { updateTimeZoneSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
 import { requireEntityDatabase } from "@/lib/db/entity";
+import { withMarketHoursWriteLock } from "@/lib/db/locks";
 
 import { fetchTimeZonesFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
@@ -123,18 +124,11 @@ export async function DELETE(
     return NextResponse.json({ error: "Time zone id is required." }, { status: 400 });
   }
 
-  const existing = (await requireEntityDatabase()
-    .select({ id: schema.timeZones.id })
-    .from(schema.timeZones)
-    .where(eq(schema.timeZones.id, timeZoneId))
-    .limit(1)) as { id: string }[];
-
-  if (!existing.length) {
-    return NextResponse.json({ error: "Time zone not found." }, { status: 404 });
-  }
-
   try {
-    await requireEntityDatabase().delete(schema.timeZones).where(eq(schema.timeZones.id, timeZoneId));
+    const [deleted] = await withMarketHoursWriteLock(tx =>
+      tx.delete(schema.timeZones).where(eq(schema.timeZones.id, timeZoneId)).returning({ id: schema.timeZones.id })
+    );
+    if (!deleted) return NextResponse.json({ error: "Time zone not found." }, { status: 404 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete time zone.";
     console.error("[time-zones:delete] API error:", message);

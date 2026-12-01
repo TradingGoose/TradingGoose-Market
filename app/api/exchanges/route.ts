@@ -76,6 +76,7 @@ export async function GET(request: Request) {
     const query: ExchangesQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       countryId: countryParam === "__null__" ? null : countryParam || undefined,
       cityId: cityParam === "__null__" ? null : cityParam || undefined,

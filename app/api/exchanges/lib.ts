@@ -37,14 +37,16 @@ export type ExchangeExportRow = {
 export type ExchangesQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   countryId?: string | null;
   cityId?: string | null;
   active?: boolean;
 };
 
-function buildFilters({ id, countryId, cityId, active }: ExchangesQuery): SQL[] {
+function buildFilters({ exactId, id, countryId, cityId, active }: ExchangesQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`m.id = ${exactId}`);
 
   if (id) {
     filters.push(

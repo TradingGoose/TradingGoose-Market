@@ -5,6 +5,7 @@ import { updateMarketSchema } from "@/lib/admin/entity-inputs";
 
 import { schema } from "@tradinggoose/db";
 import { requireEntityDatabase } from "@/lib/db/entity";
+import { withMarketHoursWriteLock } from "@/lib/db/locks";
 
 import { fetchMarketsFromDb } from "../lib";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
@@ -92,18 +93,11 @@ export async function DELETE(
     return NextResponse.json({ error: "Market id is required." }, { status: 400 });
   }
 
-  const existing = (await requireEntityDatabase()
-    .select({ id: schema.markets.id })
-    .from(schema.markets)
-    .where(eq(schema.markets.id, marketId))
-    .limit(1)) as { id: string }[];
-
-  if (!existing.length) {
-    return NextResponse.json({ error: "Market not found." }, { status: 404 });
-  }
-
   try {
-    await requireEntityDatabase().delete(schema.markets).where(eq(schema.markets.id, marketId));
+    const [deleted] = await withMarketHoursWriteLock(tx =>
+      tx.delete(schema.markets).where(eq(schema.markets.id, marketId)).returning({ id: schema.markets.id })
+    );
+    if (!deleted) return NextResponse.json({ error: "Market not found." }, { status: 404 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to delete market.";
     console.error("[markets:delete] API error:", message);

@@ -69,7 +69,7 @@ export async function GET(request: Request) {
     // Table (paginated) mode
     const page = parsePositiveInt(pageParam, 1);
     const pageSize = parsePositiveInt(pageSizeParam, 10, 200);
-    const id = searchParams.get("id")?.trim();
+    const id = searchParams.get("exactId")?.trim() || searchParams.get("id")?.trim();
     const queryText = searchParams.get("query")?.trim();
     const code = searchParams.get("code")?.trim();
     const name = searchParams.get("name")?.trim();

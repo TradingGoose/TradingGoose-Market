@@ -19,13 +19,15 @@ export type ChainExportRow = {
 export type ChainsQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   code?: string;
   name?: string;
 };
 
-function buildFilters({ id, code, name }: ChainsQuery): SQL[] {
+function buildFilters({ exactId, id, code, name }: ChainsQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`c.id = ${exactId}`);
 
   if (id) {
     filters.push(sql`(c.id ILIKE ${`%${id}%`} OR c.code ILIKE ${`%${id}%`} OR c.name ILIKE ${`%${id}%`})`);

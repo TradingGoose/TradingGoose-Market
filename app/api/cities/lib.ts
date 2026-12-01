@@ -27,14 +27,16 @@ export type CityExportRow = {
 export type CitiesQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   name?: string;
   countryId?: string | null;
   timeZoneId?: string | null;
 };
 
-function buildFilters({ id, name, countryId, timeZoneId }: CitiesQuery): SQL[] {
+function buildFilters({ exactId, id, name, countryId, timeZoneId }: CitiesQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`ct.id = ${exactId}`);
 
   if (id) {
     filters.push(sql`(ct.id ILIKE ${`%${id}%`} OR ct.name ILIKE ${`%${id}%`})`);

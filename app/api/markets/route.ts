@@ -65,6 +65,7 @@ export async function GET(request: Request) {
     const query: MarketsQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       code,
       name,

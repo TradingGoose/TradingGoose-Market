@@ -71,6 +71,7 @@ export async function GET(request: Request) {
     const query: CitiesQuery = {
       page,
       pageSize,
+      exactId: searchParams.get("exactId")?.trim(),
       id,
       name,
       countryId: countryIdParam === "__null__" ? null : countryIdParam || undefined,

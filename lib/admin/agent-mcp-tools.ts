@@ -1,8 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { adminEntityCall } from "@/lib/db/entity";
+import { adminEntityCall, withEntityTransaction } from "@/lib/db/entity";
 import { getMarketRuntimeConfig } from "@/lib/environment";
-import type { RunAdminTool, VerifiedAdminToolCall } from "@/lib/market-api/core/access";
+import type { AdminToolAccess } from "@/lib/market-api/core/access";
 import * as inputs from "./entity-inputs";
 import { createMarketHoursSchema, updateMarketHoursSchema } from "@/app/api/market-hours/input";
 import * as chainCollection from "@/app/api/chains/route";
@@ -35,33 +35,39 @@ type Handler = (request: Request) => Promise<Response>;
 type ItemHandler = (request: Request, context: { params: Promise<{ id: string }> }) => Promise<Response>;
 type CollectionPage = { data: { id: string }[]; total: number };
 
-async function dispatch(call: VerifiedAdminToolCall, path: string, handler: Handler, init?: RequestInit) {
-  const request = new Request(new URL(path, getMarketRuntimeConfig().appUrl), init);
-  const response = await adminEntityCall.run({ ...call, request }, handler, request);
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-  return response.json();
-}
+type TransactionOwner = "dispatch" | "handler";
 
 function jsonRequest(method: string, data: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
 }
 
-export function createAdminMcpServer(run: RunAdminTool) {
+export function createAdminMcpServer(access: AdminToolAccess) {
   const server = new McpServer({ name: "TradingGoose-Market", version: "0.1.0" });
   const id = z.string().trim().min(1);
-  async function result(work: (call: VerifiedAdminToolCall) => Promise<Record<string, unknown>>) {
-    const payload = await run(work);
+  async function dispatch(path: string, handler: Handler, init?: RequestInit, owner: TransactionOwner = "dispatch") {
+    const request = new Request(new URL(path, getMarketRuntimeConfig().appUrl), init);
+    const invoke = async () => {
+      const response = await handler(request);
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      return response.json();
+    };
+    // Storage handlers open the authorized transaction around their database work.
+    return adminEntityCall.run({ ...access, request }, () => owner === "handler" ? invoke() : withEntityTransaction(invoke));
+  }
+
+  async function result(work: () => Promise<Record<string, unknown>>) {
+    const payload = await work();
     return { content: [{ type: "text" as const, text: JSON.stringify(payload) }], structuredContent: payload };
   }
 
   function registerEntity(
     name: string, path: string, collection: { GET: Handler; POST: Handler },
     item: { PATCH: ItemHandler; DELETE: ItemHandler }, create: z.ZodTypeAny, edit: z.ZodTypeAny,
-    filterNames: string
+    filterNames: string, itemTransaction: TransactionOwner = "dispatch"
   ) {
-    function list(call: VerifiedAdminToolCall, page: number, pageSize: number, filters?: Record<string, string>): Promise<CollectionPage> {
+    function list(page: number, pageSize: number, filters?: Record<string, string>): Promise<CollectionPage> {
       const query = new URLSearchParams({ ...filters, page: String(page), pageSize: String(pageSize) });
-      return dispatch(call, `${path}?${query}`, collection.GET);
+      return dispatch(`${path}?${query}`, collection.GET);
     }
 
     server.registerTool(`${name}_list`, {
@@ -71,34 +77,30 @@ export function createAdminMcpServer(run: RunAdminTool) {
         pageSize: z.number().int().positive().default(10),
         filters: z.record(z.string()).describe(`Table filters: ${filterNames}`).optional()
       }
-    }, ({ page, pageSize, filters }) => result(call => list(call, page, pageSize, filters)));
+    }, ({ page, pageSize, filters }) => result(() => list(page, pageSize, filters)));
 
     server.registerTool(`${name}_read`, {
       description: `Read one ${name} record by exact ID.`, inputSchema: { id }
-    }, ({ id }) => result(async call => {
-      const pageSize = 100;
-      for (let page = 1; ; page++) {
-        const { data, total } = await list(call, page, pageSize, { id });
-        const row = data.find(row => row.id === id);
-        if (row) return { data: row };
-        if (!data.length || page * pageSize >= total) throw new Error(`${name} not found: ${id}`);
-      }
+    }, ({ id }) => result(async () => {
+      const { data: [row] } = await list(1, 1, { exactId: id });
+      if (!row) throw new Error(`${name} not found: ${id}`);
+      return { data: row };
     }));
 
     server.registerTool(`${name}_create`, {
       description: `Create a ${name} record.`, inputSchema: { data: create }
-    }, ({ data }) => result(call => dispatch(call, path, collection.POST, jsonRequest("POST", data))));
+    }, ({ data }) => result(() => dispatch(path, collection.POST, jsonRequest("POST", data))));
 
     server.registerTool(`${name}_edit`, {
       description: `Update fields of a ${name} record.`, inputSchema: { id, data: edit }
-    }, ({ id, data }) => result(call => dispatch(call, `${path}/${encodeURIComponent(id)}`,
-      request => item.PATCH(request, { params: Promise.resolve({ id }) }), jsonRequest("PATCH", data)
+    }, ({ id, data }) => result(() => dispatch(`${path}/${encodeURIComponent(id)}`,
+      request => item.PATCH(request, { params: Promise.resolve({ id }) }), jsonRequest("PATCH", data), itemTransaction
     )));
 
     server.registerTool(`${name}_delete`, {
       description: `Delete a ${name} record by ID.`, inputSchema: { id }
-    }, ({ id }) => result(call => dispatch(call, `${path}/${encodeURIComponent(id)}`,
-      request => item.DELETE(request, { params: Promise.resolve({ id }) }), { method: "DELETE" }
+    }, ({ id }) => result(() => dispatch(`${path}/${encodeURIComponent(id)}`,
+      request => item.DELETE(request, { params: Promise.resolve({ id }) }), { method: "DELETE" }, itemTransaction
     )));
   }
 
@@ -106,11 +108,11 @@ export function createAdminMcpServer(run: RunAdminTool) {
     server.registerTool(`${name}_upload_icon`, {
       description: `Upload a ${name} icon (up to 512 KiB).`,
       inputSchema: { id, contentType: z.string().min(1), base64: z.string().base64() }
-    }, ({ id, contentType, base64 }) => result(call => {
+    }, ({ id, contentType, base64 }) => result(() => {
       const form = new FormData();
       form.set(idField, id);
       form.set("file", new Blob([Buffer.from(base64, "base64")], { type: contentType }), "icon");
-      return dispatch(call, `/api/uploads/${name}-icon`, handler, { method: "POST", body: form });
+      return dispatch(`/api/uploads/${name}-icon`, handler, { method: "POST", body: form }, "handler");
     }));
   }
 
@@ -127,7 +129,7 @@ export function createAdminMcpServer(run: RunAdminTool) {
   registerEntity("exchange", "/api/exchanges", exchangeCollection, exchangeItem,
     inputs.createExchangeSchema, inputs.updateExchangeSchema, "id, countryId, cityId, active");
   registerEntity("listing", "/api/listings", listingCollection, listingItem,
-    inputs.createListingSchema, inputs.updateListingSchema, "id, assetClass, base, quote, marketId, primaryExchId, countryId, active");
+    inputs.createListingSchema, inputs.updateListingSchema, "id, assetClass, base, quote, marketId, primaryExchId, countryId, active", "handler");
   registerEntity("market", "/api/markets", marketCollection, marketItem,
     inputs.createMarketSchema, inputs.updateMarketSchema, "id, code, name, countryId, cityId, timeZoneId");
   registerEntity("timezone", "/api/time-zones", timeZoneCollection, timeZoneItem,

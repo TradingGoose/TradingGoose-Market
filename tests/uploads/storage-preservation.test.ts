@@ -179,8 +179,17 @@ describe("original Market storage consumers", () => {
     const path = join(PROJECT_ROOT, consumer);
     const sourceFile = parseTypeScript(path, await readFile(path, "utf8"));
     const modules = importedModules(sourceFile);
+    let storageConsumer = sourceFile;
+    const entityIcon = consumer.startsWith("app/api/uploads/");
+    if (entityIcon) {
+      expect(modules).toContain("@/lib/admin/entity-icons");
+      expect(callsIdentifier(sourceFile, "uploadEntityIcon")).toBe(true);
+      const helper = join(PROJECT_ROOT, "lib/admin/entity-icons.ts");
+      storageConsumer = parseTypeScript(helper, await readFile(helper, "utf8"));
+      modules.push(...importedModules(storageConsumer));
+    }
     expect(modules).toContain("@uploads/core/storage-client");
-    expect(callsIdentifier(sourceFile, "uploadFileWithKey")).toBe(true);
+    expect(callsIdentifier(storageConsumer, entityIcon ? "uploadFile" : "uploadFileWithKey")).toBe(true);
     expect(
       modules.some(
         (module) =>

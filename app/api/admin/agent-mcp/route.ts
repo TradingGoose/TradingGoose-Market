@@ -20,10 +20,10 @@ function rejectForeignOrigin(request: Request) {
 export async function POST(request: Request) {
   const forbidden = rejectForeignOrigin(request);
   if (forbidden) return forbidden;
-  const run = await authenticateAdminMcp(request);
-  if (run instanceof Response) return run;
+  const access = await authenticateAdminMcp(request);
+  if (access instanceof Response) return access;
 
-  const server = createAdminMcpServer(run);
+  const server = createAdminMcpServer(access);
   const transport = new WebStandardStreamableHTTPServerTransport({
     enableJsonResponse: true,
     sessionIdGenerator: undefined

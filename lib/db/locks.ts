@@ -1,15 +1,25 @@
 import { sql } from "drizzle-orm";
 import {
+  marketHours,
   type MarketDatabase,
   type MarketTransaction
 } from "@tradinggoose/db";
 import { requireDatabase } from "@/lib/db/runtime";
+import { withEntityTransaction } from "@/lib/db/entity";
 
 const BILLING_SUBJECT_LOCK_NAMESPACE = 1_847_001;
 const ADMIN_GRANT_LOCK_NAMESPACE = 1_847_002;
 const API_KEY_LOCK_NAMESPACE = 1_847_003;
 
 export type MarketLockCallback<T> = (transaction: MarketTransaction) => Promise<T>;
+
+export function withMarketHoursWriteLock<T>(work: MarketLockCallback<T>): Promise<T> {
+  return withEntityTransaction(async tx => {
+    // Saves and FK-affecting deletes must take this lock before touching referenced rows.
+    await tx.execute(sql`LOCK TABLE ${marketHours} IN SHARE ROW EXCLUSIVE MODE`);
+    return work(tx);
+  });
+}
 
 export async function withBoundedLockAcquisition(
   tx: MarketTransaction,

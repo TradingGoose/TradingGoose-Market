@@ -31,11 +31,18 @@ type TargetSelectProps = {
   label: string
   resource: 'countries' | 'markets' | 'exchanges' | 'listings' | 'time-zones'
   value: string
+  initialLabel: string
   onChange: (id: string) => void
 }
 
-function TargetSelect({ label, resource, value, onChange }: TargetSelectProps) {
+function targetLabel(code?: string | null, name?: string | null, offset?: string | null) {
+  const label = [code, name].filter(Boolean).join(' — ')
+  return offset ? `${label} (${offset})` : label
+}
+
+function TargetSelect({ label, resource, value, initialLabel, onChange }: TargetSelectProps) {
   const [options, setOptions] = useState<{ value: string; label: string }[]>([])
+  const [selectedLabel, setSelectedLabel] = useState(initialLabel)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -51,11 +58,9 @@ function TargetSelect({ label, resource, value, onChange }: TargetSelectProps) {
         const response = await fetch(`/api/${resource}?${params}`, { signal: controller.signal })
         if (!response.ok) throw new Error(`Unable to load ${resource}.`)
         const { data }: { data: OptionRow[] } = await response.json()
-        setOptions(data.map(row => {
-          const code = row.code ?? row.mic ?? row.base
-          const name = [code, row.name].filter(Boolean).join(' — ') || row.id
-          return { value: row.id, label: row.offset ? `${name} (${row.offset})` : name }
-        }))
+        setOptions(data.map(row => ({
+          value: row.id, label: targetLabel(row.code ?? row.mic ?? row.base, row.name, row.offset) || row.id
+        })))
       } catch {
         if (!controller.signal.aborted) {
           setOptions([])
@@ -74,7 +79,11 @@ function TargetSelect({ label, resource, value, onChange }: TargetSelectProps) {
   return (
     <div className='space-y-2'>
       <Label htmlFor={resource}>{label}{resource === 'time-zones' ? ' *' : ''}</Label>
-      <SearchableSelect value={value} onChange={onChange} options={options} searchValue={search}
+      <SearchableSelect value={value} selectedLabel={selectedLabel || undefined} options={options} searchValue={search}
+        onChange={id => {
+          setSelectedLabel(options.find(option => option.value === id)?.label ?? '')
+          onChange(id)
+        }}
         onSearchChange={setSearch} loading={loading} emptyMessage={error || 'No results.'}
         placeholder={`Select ${label.toLowerCase()}`} buttonProps={{ id: resource }} />
     </div>
@@ -221,10 +230,13 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
           <div className='flex flex-col gap-4'>
             <div className='grid gap-4 md:grid-cols-3'>
               <TargetSelect label='Country' resource='countries' value={formState.countryId}
+                initialLabel={targetLabel(row?.countryCode, row?.countryName)}
                 onChange={countryId => setFormState(prev => ({ ...prev, countryId }))} />
               <TargetSelect label='Market' resource='markets' value={formState.marketId}
+                initialLabel={targetLabel(row?.marketCode, row?.marketName)}
                 onChange={marketId => setFormState(prev => ({ ...prev, marketId }))} />
               <TargetSelect label='Exchange' resource='exchanges' value={formState.exchId}
+                initialLabel={targetLabel(row?.exchangeMic, row?.exchangeName)}
                 onChange={exchId => setFormState(prev => ({ ...prev, exchId }))} />
               <div className='space-y-2'>
                 <Label htmlFor='asset-class'>Asset class</Label>
@@ -234,8 +246,10 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                   onChange={assetClass => setFormState(prev => ({ ...prev, assetClass }))} />
               </div>
               <TargetSelect label='Listing' resource='listings' value={formState.listingId}
+                initialLabel={targetLabel(row?.listingBase, row?.listingName)}
                 onChange={listingId => setFormState(prev => ({ ...prev, listingId }))} />
               <TargetSelect label='Time zone' resource='time-zones' value={formState.timeZoneId}
+                initialLabel={targetLabel(null, row?.timeZoneName, row?.timeZoneOffset)}
                 onChange={timeZoneId => setFormState(prev => ({ ...prev, timeZoneId }))} />
             </div>
 

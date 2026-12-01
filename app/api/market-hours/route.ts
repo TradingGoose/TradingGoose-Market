@@ -29,6 +29,7 @@ export async function GET(request: Request) {
     const query: MarketHoursQuery = {
       page,
       pageSize,
+      id: searchParams.get("exactId")?.trim(),
       search,
       countryId,
       marketId,

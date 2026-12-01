@@ -31,6 +31,7 @@ export type MarketExportRow = {
 export type MarketsQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   code?: string;
   name?: string;
@@ -39,8 +40,9 @@ export type MarketsQuery = {
   timeZoneId?: string | null;
 };
 
-function buildFilters({ id, code, name, countryId, cityId, timeZoneId }: MarketsQuery): SQL[] {
+function buildFilters({ exactId, id, code, name, countryId, cityId, timeZoneId }: MarketsQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`m.id = ${exactId}`);
 
   if (id) {
     filters.push(

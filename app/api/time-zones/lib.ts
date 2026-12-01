@@ -22,13 +22,15 @@ export type TimeZoneExportRow = {
 export type TimeZonesQuery = {
   page: number;
   pageSize: number;
+  exactId?: string;
   id?: string;
   name?: string;
   offset?: string;
 };
 
-function buildFilters({ id, name, offset }: TimeZonesQuery): SQL[] {
+function buildFilters({ exactId, id, name, offset }: TimeZonesQuery): SQL[] {
   const filters: SQL[] = [];
+  if (exactId) filters.push(sql`tz.id = ${exactId}`);
 
   if (id) {
     filters.push(

@@ -3,10 +3,12 @@ import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { updateListingSchema } from "@/lib/admin/entity-inputs";
 
-import { schema } from "@tradinggoose/db";
-import { requireEntityDatabase } from "@/lib/db/entity";
+import { schema, type MarketTransaction } from "@tradinggoose/db";
+import { withEntityTransaction } from "@/lib/db/entity";
+import { withMarketHoursWriteLock } from "@/lib/db/locks";
+import { AccessResponseError } from "@/lib/market-api/core/access";
 
-import { deleteFile, extractStorageKey } from "@uploads/core/storage-client";
+import { cleanupIcon } from "@/lib/admin/entity-icons";
 import {
   fetchListingsFromDb,
   extractPgConstraint,
@@ -51,10 +53,31 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  const updateData: Record<string, unknown> = {};
+  try {
+    const updated = await withEntityTransaction(tx => updateListing(tx, listingId, payload));
+    if (updated instanceof Response) return updated;
+    if (updated.removedIcon) await cleanupIcon(updated.removedIcon);
+    return NextResponse.json({ data: updated.listing });
+  } catch (error) {
+    if (error instanceof AccessResponseError) return error.response;
+    const code = extractPgErrorCode(error);
+    if (code === "23505" || extractPgConstraint(error) === "listings_base_quote_primary_exch_idx") {
+      return NextResponse.json(
+        { error: "Listing already exists for the same base, quote, primary exchange, asset class, and market." },
+        { status: 409 }
+      );
+    }
+    if (code === "23503") {
+      return NextResponse.json({ error: "Primary exchange or quote currency not found." }, { status: 400 });
+    }
+    console.error("[listings:update] API error:", error);
+    return NextResponse.json({ error: "Failed to update listing." }, { status: 500 });
+  }
+}
 
-  // Load existing row (for cleanup, fall back to 404 below if not found)
-  const existing = (await requireEntityDatabase()
+async function updateListing(tx: MarketTransaction, listingId: string, payload: UpdateListingInput) {
+  const updateData: Record<string, unknown> = {};
+  const [existingRow] = await tx
     .select({
       iconUrl: schema.listings.iconUrl,
       base: schema.listings.base,
@@ -65,14 +88,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     })
     .from(schema.listings)
     .where(eq(schema.listings.id, listingId))
-    .limit(1)) as {
-      iconUrl: string | null;
-      base: string;
-      quote: string | null;
-      marketId: string | null;
-      primaryExchId: string | null;
-      assetClass: string;
-    }[];
+    .for("update");
+  if (!existingRow) return NextResponse.json({ error: "Listing not found." }, { status: 404 });
 
   if (payload.base !== undefined) {
     updateData.base = payload.base;
@@ -119,30 +136,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     updateData.assetClass = payload.assetClass;
   }
   if (payload.iconUrl !== undefined) {
-    const normalized = normalizeNullableString(payload.iconUrl);
-    updateData.iconUrl = normalized;
-
-    // If clearing icon and an existing local file was present, delete it
-    const prevIcon = existing[0]?.iconUrl;
-    if (normalized === null) {
-      const prevInfo = extractStorageKey(prevIcon);
-      if (prevInfo) {
-        try {
-          await deleteFile(prevInfo.key, prevInfo.provider);
-        } catch (err) {
-          console.error("[listings:update] failed to delete previous icon:", err);
-        }
-      }
-    }
+    updateData.iconUrl = null;
   }
 
   if (Object.keys(updateData).length === 0) {
     return NextResponse.json({ error: "No valid fields to update." }, { status: 400 });
-  }
-
-  const existingRow = existing[0];
-  if (!existingRow) {
-    return NextResponse.json({ error: "Listing not found." }, { status: 404 });
   }
 
   const nextBase = (updateData.base as string | undefined) ?? existingRow.base;
@@ -153,7 +151,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const nextAssetClass = (updateData.assetClass as string | undefined) ?? existingRow.assetClass;
 
   if (nextPrimaryExchId) {
-    const duplicate = (await requireEntityDatabase().execute(sql`
+    const duplicate = (await tx.execute(sql`
       SELECT id
       FROM listings
       WHERE base = ${nextBase}
@@ -176,44 +174,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
   }
 
-  try {
-    const result = await requireEntityDatabase()
-      .update(schema.listings)
-      .set({ ...updateData, updatedAt: sql`now()` })
-      .where(eq(schema.listings.id, listingId))
-      .returning({ id: schema.listings.id });
-
-    if (!result.length) {
-      return NextResponse.json({ error: "Listing not found." }, { status: 404 });
-    }
-
-  } catch (error) {
-    const code = extractPgErrorCode(error);
-    const constraint = extractPgConstraint(error);
-    if (code === "23505" || constraint === "listings_base_quote_primary_exch_idx") {
-      return NextResponse.json(
-        { error: "Listing already exists for the same base, quote, primary exchange, asset class, and market." },
-        { status: 409 }
-      );
-    }
-    if (code === "23503") {
-      return NextResponse.json(
-        { error: "Primary exchange or quote currency not found." },
-        { status: 400 }
-      );
-    }
-    console.error("[listings:update] API error:", error);
-    return NextResponse.json({ error: "Failed to update listing." }, { status: 500 });
+  const result = await tx.update(schema.listings)
+    .set({ ...updateData, updatedAt: sql`now()` })
+    .where(eq(schema.listings.id, listingId))
+    .returning({ id: schema.listings.id });
+  if (result.length !== 1) {
+    return NextResponse.json({ error: "Listing not found." }, { status: 404 });
   }
 
-  const refreshed = await fetchListingsFromDb({
-    page: 1,
-    pageSize: 1,
-    id: listingId
-  });
-
-  const updatedListing = refreshed.data.find((row) => row.id === listingId) ?? null;
-  return NextResponse.json({ data: updatedListing });
+  const { data: [listing] } = await fetchListingsFromDb({ page: 1, pageSize: 1, exactId: listingId });
+  return { listing, removedIcon: payload.iconUrl !== undefined ? existingRow.iconUrl : null };
 }
 
 export async function DELETE(
@@ -229,32 +199,17 @@ export async function DELETE(
     return NextResponse.json({ error: "Listing id is required." }, { status: 400 });
   }
 
-  const existing = (await requireEntityDatabase()
-    .select({ iconUrl: schema.listings.iconUrl })
-    .from(schema.listings)
-    .where(eq(schema.listings.id, listingId))
-    .limit(1)) as { iconUrl: string | null }[];
-
-  if (!existing.length) {
-    return NextResponse.json({ error: "Listing not found." }, { status: 404 });
-  }
-
   try {
-    await requireEntityDatabase().delete(schema.listings).where(eq(schema.listings.id, listingId));
+    const [deleted] = await withMarketHoursWriteLock(tx =>
+      tx.delete(schema.listings).where(eq(schema.listings.id, listingId)).returning({ iconUrl: schema.listings.iconUrl })
+    );
+    if (!deleted) return NextResponse.json({ error: "Listing not found." }, { status: 404 });
+    if (deleted.iconUrl) await cleanupIcon(deleted.iconUrl);
   } catch (error) {
+    if (error instanceof AccessResponseError) return error.response;
     const message = error instanceof Error ? error.message : "Failed to delete listing.";
     console.error("[listings:delete] API error:", message);
     return NextResponse.json({ error: "Failed to delete listing." }, { status: 500 });
-  }
-
-  const prevIcon = existing[0]?.iconUrl;
-  const prevInfo = extractStorageKey(prevIcon);
-  if (prevInfo) {
-    try {
-      await deleteFile(prevInfo.key, prevInfo.provider);
-    } catch (err) {
-      console.error("[listings:delete] failed to delete icon:", err);
-    }
   }
 
   return NextResponse.json({ data: { id: listingId } });

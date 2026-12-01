@@ -5,7 +5,7 @@ import {
   systemAdmin,
   user,
 } from "@tradinggoose/db/schema";
-import type { MarketTransaction } from "@tradinggoose/db";
+import type { MarketDatabase, MarketTransaction } from "@tradinggoose/db";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { effectiveLimitNano, isFreeBinding, isPaidBinding, readPersonalBillingState } from "@/lib/billing/user-stats";
 import { scheduleUsageThresholdEmail } from "@/lib/billing/notifications";
@@ -55,7 +55,7 @@ type MarketHandler = (
   actor: MarketApiActor | null,
 ) => Promise<Response>;
 
-class AccessResponseError extends Error {
+export class AccessResponseError extends Error {
   constructor(readonly response: Response) {
     super(`Market access denied with ${response.status}`);
   }
@@ -207,10 +207,12 @@ async function verifyMarketKey(rawKey: string, requiredClass: "public" | "privat
   return mapping;
 }
 
-export type VerifiedAdminToolCall = { actor: MarketApiActor; tx: MarketTransaction };
-export type RunAdminTool = <T>(work: (call: VerifiedAdminToolCall) => Promise<T>) => Promise<T>;
+export type AdminToolAccess = {
+  actor: MarketApiActor;
+  transaction: <T>(work: (tx: MarketTransaction) => Promise<T>) => Promise<T>;
+};
 
-export async function authenticateAdminMcp(request: Request): Promise<RunAdminTool | Response> {
+export async function authenticateAdminMcp(request: Request): Promise<AdminToolAccess | Response> {
   const token = request.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
   if (!token) return jsonError("Bearer token is required", 401, "API_KEY_REQUIRED");
 
@@ -218,13 +220,18 @@ export async function authenticateAdminMcp(request: Request): Promise<RunAdminTo
   if (mapping instanceof Response) return mapping;
 
   const database = requireDatabase();
-  const authorize = (tx: MarketTransaction) => authorizePrivateKey(tx, mapping);
   try {
-    await database.transaction(authorize);
+    const actor = await reloadAuthorizedPrivateKey(database, mapping, false);
+    return {
+      actor,
+      transaction: work => database.transaction(async tx => {
+        await authorizePrivateKey(tx, mapping);
+        return work(tx);
+      })
+    };
   } catch (error) {
     return error instanceof AccessResponseError ? error.response : admissionUnavailable();
   }
-  return (work) => database.transaction(async (tx) => work({ actor: await authorize(tx), tx }));
 }
 
 async function authorizePrivateKey(
@@ -239,15 +246,15 @@ async function authorizePrivateKey(
     await acquireAdminGrantLock(tx, grantId);
     await acquireApiKeyLock(tx, mapping.id);
   });
-  return reloadAuthorizedPrivateKey(tx, mapping, grantId);
+  return reloadAuthorizedPrivateKey(tx, mapping, true);
 }
 
 async function reloadAuthorizedPrivateKey(
-  tx: MarketTransaction,
+  db: MarketDatabase | MarketTransaction,
   mapping: typeof marketApiKeys.$inferSelect,
-  grantId: string,
+  lockUser: boolean,
 ) {
-  const rows = await tx
+  const query = db
     .select({
       key: marketApiKeys,
       grant: systemAdmin,
@@ -259,17 +266,15 @@ async function reloadAuthorizedPrivateKey(
     .innerJoin(marketUsageOwner, eq(marketUsageOwner.id, marketApiKeys.usageOwnerId))
     .innerJoin(systemAdmin, eq(systemAdmin.id, marketApiKeys.adminGrantId))
     .innerJoin(user, eq(user.id, systemAdmin.userId))
-    .where(eq(marketApiKeys.id, mapping.id))
-    .for("update", { of: user })
-    .limit(1);
-  const row = rows[0];
+    .where(eq(marketApiKeys.id, mapping.id));
+  const [row] = await (lockUser ? query.for("update", { of: user }) : query).limit(1);
   if (
     !row ||
     row.key.keyClass !== "private" ||
     row.key.revocationRequestedAt ||
     row.key.providerRevokedAt ||
     row.grant.status !== "active" ||
-    row.grant.id !== grantId ||
+    row.grant.id !== mapping.adminGrantId ||
     row.key.unkeyKeyId !== mapping.unkeyKeyId ||
     row.key.userId !== row.activeUserId ||
     row.owner.userId !== row.activeUserId ||

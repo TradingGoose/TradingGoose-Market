@@ -63,6 +63,8 @@ const marketHour: MarketHourRow = {
   id: "hours_1",
   storedMarketId: null,
   exchId: null,
+  exchangeMic: null,
+  exchangeName: null,
   hours: {
     sessions: { sunday: [], monday: [{ start: "00:00:00", end: "24:00:00", state: "market" }], tuesday: [], wednesday: [], thursday: [], friday: [], saturday: [] },
     holidays: ["12/25/2026"],
@@ -79,6 +81,7 @@ const marketHour: MarketHourRow = {
   assetClass: "stock",
   listingId: "listing_1",
   listingBase: "NYSE:IBM",
+  listingName: "IBM",
   timeZoneId: "timezone_1",
   timeZoneName: "America/New_York",
   timeZoneOffset: "-05:00",
