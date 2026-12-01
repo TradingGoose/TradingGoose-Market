@@ -182,6 +182,12 @@ button.rbc-input::-moz-focus-inner {
   display: none;
 }
 
+.rbc-event:focus-visible,
+.rbc-event button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
 .rbc-event-overlaps {
   box-shadow: -1px 1px 5px 0px hsl(var(--primary-foreground));
 }
@@ -194,17 +200,6 @@ button.rbc-input::-moz-focus-inner {
 .rbc-event-continues-after {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
-}
-
-/* Hide all-day row in time view */
-.rbc-time-view .rbc-allday-cell,
-.rbc-time-view .rbc-allday-events,
-.rbc-time-view .rbc-row.rbc-allday-cell,
-.rbc-time-view .rbc-row-content:first-of-type {
-  display: none;
-  height: 0;
-  padding: 0;
-  margin: 0;
 }
 
 .rbc-event-continues-earlier {

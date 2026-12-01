@@ -1,4 +1,4 @@
-import { eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, ne, sql, type SQL } from "drizzle-orm";
 import { schema, type MarketTransaction } from "@tradinggoose/db";
 import { createMarketHoursSchema, updateMarketHoursSchema, type MarketHoursInput, type Schedule } from "./input";
 
@@ -269,9 +269,16 @@ export async function fetchMarketHoursForExport() {
 const targetFields = ["marketId", "countryId", "listingId", "assetClass"] as const;
 type ScheduleTarget = Partial<Pick<typeof schema.marketHours.$inferSelect, typeof targetFields[number]>>;
 
+function isCryptoOrCurrency(assetClass: ScheduleTarget["assetClass"]) {
+  return assetClass === "crypto" || assetClass === "currency";
+}
+
 async function validateTarget(tx: MarketTransaction, target: ScheduleTarget) {
   const { marketId, countryId, listingId, assetClass } = target;
-  const classSchedule = assetClass === "crypto" || assetClass === "currency";
+  const classSchedule = isCryptoOrCurrency(assetClass);
+  if (classSchedule && (marketId || countryId)) {
+    return "Clear the market and country for a crypto or currency schedule.";
+  }
   if (!listingId) {
     return marketId || countryId || classSchedule ? null : "A market or country is required for this schedule.";
   }
@@ -284,11 +291,22 @@ async function validateTarget(tx: MarketTransaction, target: ScheduleTarget) {
     .leftJoin(schema.markets, eq(schema.markets.id, schema.listings.marketId))
     .where(eq(schema.listings.id, listingId));
   if (!listing) return "Listing not found.";
-  if (classSchedule || listing.assetClass === "crypto" || listing.assetClass === "currency") {
+  if (classSchedule || isCryptoOrCurrency(listing.assetClass)) {
     return assetClass === listing.assetClass ? null : "A crypto or currency schedule must match the listing's asset class.";
   }
   if ((marketId && marketId === listing.marketId) || (countryId && countryId === listing.countryId)) return null;
   return "Select the listing's market or its market's country.";
+}
+
+function sameResolverTarget({ listingId, assetClass, marketId, countryId }: ScheduleTarget) {
+  const table = schema.marketHours;
+  const classSchedule = isCryptoOrCurrency(assetClass);
+  return and(
+    sql`${table.listingId} IS NOT DISTINCT FROM ${listingId ?? null}`,
+    // Default listing overrides match regardless of asset class.
+    !listingId || classSchedule ? sql`${table.assetClass} IS NOT DISTINCT FROM ${assetClass ?? null}` : undefined,
+    classSchedule ? undefined : sql`(${table.marketId} = ${marketId ?? null} OR ${table.countryId} = ${countryId ?? null})`
+  );
 }
 
 export async function saveMarketHours(request: Request, id?: string) {
@@ -301,12 +319,18 @@ export async function saveMarketHours(request: Request, id?: string) {
   const table = schema.marketHours;
   try {
     return await requireEntityDatabase().transaction(async tx => {
-      const [existing] = id === undefined ? [] : await tx.select().from(table).where(eq(table.id, id)).for("update");
+      // A target can occupy both regional scopes, and may have no row to lock yet.
+      await tx.execute(sql`LOCK TABLE ${table} IN SHARE ROW EXCLUSIVE MODE`);
+      const [existing] = id === undefined ? [] : await tx.select().from(table).where(eq(table.id, id));
       if (id !== undefined && !existing) return Response.json({ error: "Market hour not found." }, { status: 404 });
 
       if (!existing || targetFields.some(field => field in changes && changes[field] !== existing[field])) {
-        const error = await validateTarget(tx, { ...existing, ...changes });
+        const target = { ...existing, ...changes };
+        const error = await validateTarget(tx, target);
         if (error) return Response.json({ error }, { status: 400 });
+        const [conflict] = await tx.select({ id: table.id }).from(table)
+          .where(and(sameResolverTarget(target), existing && ne(table.id, existing.id))).limit(1);
+        if (conflict) return Response.json({ error: "A schedule already exists for this target." }, { status: 409 });
       }
 
       const [saved] = existing

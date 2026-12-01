@@ -64,6 +64,7 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [tableData, setTableData] = useState<MarketHourRow[]>(data ?? [])
   const [remoteTotal, setRemoteTotal] = useState(totalCount ?? data?.length ?? 0)
+  const [refreshKey, setRefreshKey] = useState(0)
   const [isLoading, setIsLoading] = useState(isRemote)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [countryOptions, setCountryOptions] = useState<{ label: string; value: string }[]>([])
@@ -166,21 +167,26 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
           throw new Error(`Request failed with ${response.status}`)
         }
         const payload = (await response.json()) as MarketHoursApiResponse
-        setTableData(payload.data)
+        if (controller.signal.aborted) return
         setRemoteTotal(payload.total)
+        const lastPage = Math.max(0, Math.ceil(payload.total / pagination.pageSize) - 1)
+        if (pagination.pageIndex > lastPage) {
+          setPagination(prev => ({ ...prev, pageIndex: lastPage }))
+          return
+        }
+        setTableData(payload.data)
+        setIsLoading(false)
       })
-      .catch(error => {
-        if (error instanceof DOMException && error.name === 'AbortError') return
+      .catch(() => {
+        if (controller.signal.aborted) return
         setLoadError('Unable to load market hours data.')
         setTableData([])
         setRemoteTotal(0)
-      })
-      .finally(() => {
         setIsLoading(false)
       })
 
     return () => controller.abort()
-  }, [columnFilters, filtersKey, isRemote, pagination.pageIndex, pagination.pageSize])
+  }, [columnFilters, filtersKey, isRemote, pagination.pageIndex, pagination.pageSize, refreshKey])
 
   useEffect(() => {
     if (!isRemote) return
@@ -469,10 +475,10 @@ export function MarketHoursTable({ data, totalCount }: MarketHoursTableProps = {
           row={editor === 'create' ? null : editor}
           onClose={() => setEditor(null)}
           onSave={saved => {
-            if (editor === 'create') {
-              setTableData(prev => [saved, ...(isRemote ? prev.slice(0, pagination.pageSize - 1) : prev)])
-              setRemoteTotal(prev => prev + 1)
-              setPagination(prev => ({ ...prev, pageIndex: 0 }))
+            if (isRemote) {
+              setRefreshKey(prev => prev + 1)
+            } else if (editor === 'create') {
+              setTableData(prev => [saved, ...prev])
             } else {
               setTableData(prev => prev.map(row => row.id === saved.id ? saved : row))
             }

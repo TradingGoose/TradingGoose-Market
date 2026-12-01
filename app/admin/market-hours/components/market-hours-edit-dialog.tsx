@@ -84,6 +84,14 @@ function TargetSelect({ label, resource, value, onChange }: TargetSelectProps) {
 const localizer: DateLocalizer = momentLocalizer(moment)
 const templateWeekStart = moment([2023, 0, 8]) // A fixed Sunday for the recurring weekly calendar.
 
+function SessionLabel({ event, title }: { event: { start: Date; end: Date }; title: string }) {
+  if (localizer.startAndEndAreDateOnly(event.start, event.end)) {
+    // A native button makes the all-day cell's click action accessible from the keyboard.
+    return <button type='button' className='block w-full text-left'>{title}</button>
+  }
+  return <>{title}</>
+}
+
 function calendarTime(day: Day, clock: string) {
   const date = templateWeekStart.clone().add(weekdayKeys.indexOf(day), 'days')
   if (localClock.safeParse(clock).success) {
@@ -117,6 +125,7 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
   const [sessionEvents, setSessionEvents] = useState<SessionEntry[]>(() => weekdayKeys.flatMap(day =>
     (row?.hours?.sessions[day] ?? []).map((entry, index) => ({ ...entry, day, id: `${day}-${index}` }))
   ))
+  const [selectionError, setSelectionError] = useState<string | null>(null)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
   const editingSession = sessionEvents.find(event => event.id === editingSessionId)
 
@@ -133,6 +142,7 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
   const [newEarlyCloseTime, setNewEarlyCloseTime] = useState('')
 
   function addSession(day: Day, start: string, end: string) {
+    setSelectionError(null)
     const id = crypto.randomUUID()
     setSessionEvents(prev => [...prev, { id, day, start, end, state: 'market' }])
     setEditingSessionId(id)
@@ -234,17 +244,19 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                 <div className='flex items-center justify-between border-b px-4 py-2'>
                   <div>
                     <p className='text-sm font-medium'>Sessions</p>
-                    <p className='text-xs text-muted-foreground'>Select a time range to add a session, or click a session to edit it.</p>
+                    <p className='text-xs text-muted-foreground'>Select a time range to add a session, or select a session to edit it.</p>
                   </div>
                   <Button size='sm' variant='secondary' onClick={() => addSession('sunday', '09:00:00', '16:00:00')}>
                     <PlusIcon className='h-4 w-4' />
                     Add Session
                   </Button>
                 </div>
+                <FormError message={selectionError} />
                 <div className='h-[420px] overflow-hidden'>
                   <ShadcnBigCalendar
                     localizer={localizer}
                     events={calendarEvents}
+                    components={{ event: SessionLabel }}
                     titleAccessor='title'
                     toolbar={false}
                     showMultiDayTimes
@@ -261,11 +273,21 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                     style={{ height: '100%' }}
                     selectable
                     onSelectSlot={({ start, end }) => {
+                      if (end > localizer.add(start, 1, 'day')) {
+                        setSelectionError('Select one weekday at a time to add a full-day session.')
+                        return
+                      }
                       const endClock = moment(end).format('HH:mm:ss')
                       addSession(weekdayKeys[start.getDay()], moment(start).format('HH:mm:ss'),
                         endClock === '00:00:00' && end > start ? '24:00:00' : endClock)
                     }}
                     onSelectEvent={event => setEditingSessionId(event.id)}
+                    onKeyPressEvent={(session, event) => {
+                      if ('key' in event && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault()
+                        setEditingSessionId(session.id)
+                      }
+                    }}
                   />
                 </div>
               </div>
