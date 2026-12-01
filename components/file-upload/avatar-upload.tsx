@@ -56,7 +56,7 @@ export default function AvatarUpload({
     }
     return `/api/files/serve/${trimmed.replace(/^\/+/, '')}`
   }, [defaultAvatar])
-  const previewUrl = normalizedDefaultAvatar || currentFile?.preview
+  const previewUrl = currentFile?.preview || normalizedDefaultAvatar
   const hasImage = !!previewUrl
 
   const handleRemove = () => {

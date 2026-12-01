@@ -1,7 +1,7 @@
 import { eq, getTableName, sql } from "drizzle-orm";
 import mime from "mime";
 import { schema } from "@tradinggoose/db";
-import { deleteFile, extractStorageKey, getServePathPrefix, uploadFileWithKey } from "@uploads/core/storage-client";
+import { deleteFile, extractStorageKey, uploadFileWithKey } from "@uploads/core/storage-client";
 import { withEntityTransaction } from "@/lib/db/entity";
 import { withIconStorageLock } from "@/lib/db/locks";
 
@@ -53,21 +53,27 @@ export async function uploadEntityIcon(request: Request, entity: IconEntity) {
   const notFound = () => Response.json({ error: `${entity[0].toUpperCase()}${entity.slice(1)} not found.` }, { status: 404 });
 
   return withIconStorageLock(entity, entityId, async () => {
+    const [target] = await withEntityTransaction(tx =>
+      tx.select({ iconUrl: table.iconUrl }).from(table).where(where).limit(1)
+    );
+    if (!target) return notFound();
+
     const key = `${iconBase(entity, entityId)}.${mime.getExtension(file.type) ?? "png"}`;
-    const saved = await withEntityTransaction(async tx => {
+    const uploaded = await uploadFileWithKey(bytes, key, file.type, bytes.length);
+    const previous = await withEntityTransaction(async tx => {
       const [current] = await tx.select({ iconUrl: table.iconUrl }).from(table).where(where).for("update");
       if (!current) return null;
       const updated = await tx.update(table).set({
-        iconUrl: `${getServePathPrefix()}${key}`,
+        iconUrl: uploaded.path,
         updatedAt: sql`now()`,
         ...(entity === "listing" || entity === "crypto" ? { logoMissing: false, logoCheckedAt: sql`now()` } : {})
       }).where(where).returning({ id: table.id });
       return updated.length === 1 ? current : null;
     });
-    if (!saved) return notFound();
+    if (!previous) return notFound();
 
-    const uploaded = await uploadFileWithKey(bytes, key, file.type, bytes.length);
-    await cleanupIcon(entity, entityId, saved.iconUrl, uploaded.key);
+    // Until commit is confirmed, either canonical file may still be in use.
+    await cleanupIcon(entity, entityId, previous.iconUrl, uploaded.key);
     return Response.json({ data: { url: uploaded.path, key: uploaded.key } });
   });
 }

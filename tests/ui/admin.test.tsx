@@ -444,7 +444,7 @@ describe.each(iconEditors)("$entity editor icon intent", editor => {
   const old = `/api/files/serve/icons/${editor.folder}/record.png`;
   const replacement = `/api/files/serve/icons/${editor.folder}/record.webp`;
   const uploadPath = `/api/uploads/${editor.entity}-icon`;
-  function open(iconUrl: string | null) {
+  function open(iconUrl: string | null, uploadResponse?: Promise<void>) {
     const row = { ...iconRow, iconUrl };
     let stored = { ...row };
     const patches = vi.fn();
@@ -456,6 +456,7 @@ describe.each(iconEditors)("$entity editor icon intent", editor => {
         const form = init.body as FormData;
         expect(form.get(editor.entity === "listing" ? "listing_id" : `${editor.entity}Id`)).toBe(row.id);
         expect(form.get("file")).toBeInstanceOf(File);
+        await uploadResponse;
         stored.iconUrl = replacement;
         return Response.json({ data: { url: replacement } });
       }
@@ -490,15 +491,39 @@ describe.each(iconEditors)("$entity editor icon intent", editor => {
     expect(patches.mock.calls[0][0]).not.toHaveProperty("iconUrl");
   });
 
+  it("keeps the selected preview after a same-format replacement returns the stored URL", async () => {
+    const interaction = userEvent.setup();
+    let finishUpload!: () => void;
+    const uploadResponse = new Promise<void>(resolve => { finishUpload = resolve; });
+    const { dialog, patches, onSave } = open(replacement, uploadResponse);
+    expect(dialog.getByAltText("Avatar").getAttribute("src")).toBe(replacement);
+
+    const file = new File(["new icon"], "replacement.webp", { type: "image/webp" });
+    const input = screen.getByRole("dialog").querySelector<HTMLInputElement>('input[type="file"]')!;
+    await interaction.upload(input, file);
+    expect(dialog.getByText("Uploading icon…")).toBeTruthy();
+    finishUpload();
+    await waitFor(() => expect(dialog.queryByText("Uploading icon…")).toBeNull());
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(URL.createObjectURL).toHaveBeenCalledWith(file);
+    expect(dialog.getByAltText("Avatar").getAttribute("src")).toBe("blob:preview");
+
+    await interaction.click(dialog.getByRole("button", { name: /save changes/i }));
+    expect(patches).toHaveBeenCalledOnce();
+    expect(patches.mock.calls[0][0]).not.toHaveProperty("iconUrl");
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ iconUrl: replacement })));
+  });
+
   it.each([false, true])("saves an explicit removal or a subsequent upload (reupload=%s)", async reupload => {
     const interaction = userEvent.setup();
     const { dialog, patches, onSave } = open(old);
     await interaction.click(dialog.getByRole("button", { name: "Remove avatar" }));
+    expect(dialog.queryByAltText("Avatar")).toBeNull();
     expect(patches).not.toHaveBeenCalled();
     if (reupload) {
       const fileInput = screen.getByRole("dialog").querySelector<HTMLInputElement>('input[type="file"]')!;
       await interaction.upload(fileInput, new File(["new icon"], "replacement.webp", { type: "image/webp" }));
-      await waitFor(() => expect(dialog.getByAltText("Avatar").getAttribute("src")).toBe(replacement));
+      expect(dialog.getByAltText("Avatar").getAttribute("src")).toBe("blob:preview");
     }
     await interaction.click(dialog.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(onSave).toHaveBeenLastCalledWith(expect.objectContaining({ iconUrl: reupload ? replacement : null })));

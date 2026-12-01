@@ -241,70 +241,155 @@ describe("native admin MCP dispatch", () => {
 });
 
 describe("authorized icon publication", () => {
-  it.each(icons)("commits the $name pointer before upload and finishes the upload before owned cleanup", async ({ name, folder }) => {
-    const base = "icons/" + folder + "/record";
+  describe.each(icons)("$name upload", ({ name, folder }) => {
+    const row = folder + "/record";
+    const base = "icons/" + row;
+    const png = base + ".png";
     const dest = base + ".webp";
-    const foreign = "icons/" + (folder === "chains" ? "countries" : "chains") + "/record.png";
-    store.seed(folder, "record", serve + foreign);
-    files.set(foreign, "foreign");
-    files.set(base + "2.png", "neighbor");
-    files.set(base + ".jpg", "stale");
-    const commit = store.controls.commit = gate();
-    const storage = gate();
-    mocks.upload.mockImplementationOnce(async (bytes, key) => { await storage.wait(); return put(bytes, key); });
-    const result = upload(name, "webp");
-    try {
-      await commit.entered;
-      expect(store.events).toEqual(["icon-wait:" + name + "/record", "icon-lock:" + name + "/record", "auth-lock:grant",
-        "auth-lock:key", "row-lock:market_api_keys:update", "row-lock:" + folder + ":update", "update:" + folder]);
-      expect(store.rows.get(folder + "/record")?.iconUrl).toBe(serve + foreign);
-      expectNoStorage();
-      commit.release();
-      await storage.entered;
-      expect(store.rows.get(folder + "/record")?.iconUrl).toBe(serve + dest);
-      expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(Buffer.from("new bytes"), dest, "image/webp", 9);
-      expect(mocks.remove).not.toHaveBeenCalled();
-    } finally {
-      commit.release();
-      storage.release();
+    const liveAuthorization = ["auth-lock:grant", "auth-lock:key", "row-lock:market_api_keys:update"];
+    const preflight = ["icon-wait:" + name + "/record", "icon-lock:" + name + "/record", ...liveAuthorization, "read-commit"];
+
+    function seedPrevious() {
+      files.set(png, "published");
+      return store.seed(folder, "record", serve + png);
     }
-    expect(await result).toMatchObject({ structuredContent: { data: { url: serve + dest, key: dest } } });
-    expect(store.events.indexOf("commit")).toBeLessThan(store.events.indexOf("upload:" + dest));
-    expect(files).toEqual(new Map([[foreign, "foreign"], [base + "2.png", "neighbor"], [dest, "new bytes"]]));
-    expect(mocks.remove.mock.calls.map(([key]) => key)).not.toContain(dest);
+
+    it("uploads after live preflight, reauthorizes publication, and cleans only after commit", async () => {
+      const previous = seedPrevious();
+      const foreign = "icons/" + (folder === "chains" ? "countries" : "chains") + "/record.png";
+      store.seed(folder, "other", serve + dest);
+      files.set(dest, "shared bytes");
+      files.set(foreign, "foreign");
+      files.set(base + "2.png", "neighbor");
+      files.set(base + ".jpg", "stale");
+      const commit = store.controls.commit = gate();
+      const storage = gate();
+      mocks.upload.mockImplementationOnce(async (bytes, key) => { await storage.wait(); return put(bytes, key); });
+      const result = upload(name, "webp");
+      try {
+        await storage.entered;
+        expect(store.events).toEqual(preflight);
+        expect(store.rows.get(row)).toEqual(previous);
+        expect(files.get(dest)).toBe("shared bytes");
+        expect(mocks.remove).not.toHaveBeenCalled();
+        storage.release();
+        await commit.entered;
+        expect(store.events).toEqual([...preflight, "upload:" + dest, ...liveAuthorization, "row-lock:" + folder + ":update", "update:" + folder]);
+        expect(store.rows.get(row)).toEqual(previous);
+        expect(files.get(png)).toBe("published");
+        expect(files.get(dest)).toBe("new bytes");
+        expect(mocks.remove).not.toHaveBeenCalled();
+      } finally {
+        storage.release();
+        commit.release();
+      }
+      expect(await result).toMatchObject({ structuredContent: { data: { url: serve + dest, key: dest } } });
+      expect(store.rows.get(folder + "/other")?.iconUrl).toBe(serve + dest);
+      expect(store.rows.get(row)).toMatchObject({ iconUrl: serve + dest, updatedAt: expect.any(Date),
+        ...(name === "crypto" || name === "listing" ? { logoMissing: false, logoCheckedAt: expect.any(Date) } : {}) });
+      expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(Buffer.from("new bytes"), dest, "image/webp", 9);
+      const firstRemoval = store.events.findIndex(event => event.startsWith("remove:"));
+      expect(store.events[firstRemoval - 1]).toBe("commit");
+      expect(files).toEqual(new Map([[foreign, "foreign"], [base + "2.png", "neighbor"], [dest, "new bytes"]]));
+      expect(mocks.remove.mock.calls.map(([key]) => key)).not.toContain(dest);
+    });
+
+    it.each([
+      { format: "png", partial: false }, { format: "webp", partial: false }, { format: "png", partial: true }
+    ])("keeps the prior URL when a $format upload fails (partial write=$partial)", async ({ format, partial }) => {
+      const previous = seedPrevious();
+      mocks.upload.mockImplementationOnce((bytes: Buffer, key: string) => {
+        if (partial) files.set(key, bytes.subarray(0, 3).toString());
+        throw new Error("Upload failed");
+      });
+      expectError(await upload(name, format), /Upload failed/);
+      expect(mocks.upload).toHaveBeenCalledOnce();
+      expect(store.events).toEqual(preflight);
+      expect(store.rows.get(row)).toEqual(previous);
+      expect(files).toEqual(new Map([[png, partial ? "new" : "published"]]));
+      expect(mocks.remove).not.toHaveBeenCalled();
+    });
+
+    describe("when another row already references the candidate", () => {
+      beforeEach(() => {
+        store.seed(folder, "other", serve + dest);
+        files.set(dest, "shared bytes");
+      });
+
+      it.each(["revoked grant", "revoked key", "missing row"])("rejects %s at preflight before touching storage", async cause => {
+        const previous = cause === "missing row" ? undefined : seedPrevious();
+        if (cause === "revoked grant") store.grant.status = "revoked";
+        if (cause === "revoked key") store.key.revocationRequestedAt = new Date();
+        expectError(await upload(name, "webp"), cause === "missing row" ? /404/ : /403/);
+        expect(store.rows.get(row)).toEqual(previous);
+        expect(store.rows.get(folder + "/other")?.iconUrl).toBe(serve + dest);
+        expect(files.get(dest)).toBe("shared bytes");
+        expectNoStorage();
+      });
+
+      it.each(["revoked grant", "revoked key", "missing row", "zero affected"])("retains both files after %s at publication", async cause => {
+        const previous = seedPrevious();
+        mocks.upload.mockImplementationOnce((bytes, key) => {
+          const uploaded = put(bytes, key);
+          if (cause === "revoked grant") store.grant.status = "revoked";
+          if (cause === "revoked key") store.key.revocationRequestedAt = new Date();
+          if (cause === "missing row") store.rows.delete(row);
+          if (cause === "zero affected") store.controls.affectedRows = 0;
+          return uploaded;
+        });
+        expectError(await upload(name, "webp"), cause.startsWith("revoked") ? /403/ : /404/);
+        expect(store.events.filter(event => event === "auth-lock:grant")).toHaveLength(2);
+        expect(store.events).not.toContain("update:" + folder);
+        expect(store.rows.get(row)).toEqual(cause === "missing row" ? undefined : previous);
+        expect(store.rows.get(folder + "/other")?.iconUrl).toBe(serve + dest);
+        expect(files).toEqual(new Map([[png, "published"], [dest, "new bytes"]]));
+        expect(mocks.remove).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["rollback", "png"], ["rollback", "webp"], ["unapplied", "png"], ["applied", "png"]
+      ] as const)("retains existing objects after %s publication replacing %s", async (outcome, oldFormat) => {
+        const oldKey = base + "." + oldFormat;
+        const previous = store.seed(folder, "record", serve + oldKey);
+        files.set(oldKey, "published");
+        const commit = store.controls.commit = gate();
+        const result = upload(name, "webp");
+        await commit.entered;
+        if (outcome === "rollback") commit.reject(new Error("Rolled back"));
+        else {
+          store.controls.lostCommitAck = outcome;
+          commit.release();
+        }
+        expectError(await result, outcome === "rollback" ? /Rolled back/ : /Commit acknowledgement lost/);
+        expect(store.rows.get(folder + "/other")?.iconUrl).toBe(serve + dest);
+        if (outcome === "applied") expect(store.rows.get(row)?.iconUrl).toBe(serve + dest);
+        else expect(store.rows.get(row)).toEqual(previous);
+        expect(files.get(dest)).toBe("new bytes");
+        expect(files.get(oldKey)).toBe(oldKey === dest ? "new bytes" : "published");
+        expect(mocks.remove).not.toHaveBeenCalled();
+      });
+    });
   });
 
-  it.each(["commit", "deny grant", "deny key", "rollback", "missing", "zero affected"])("waits for confirmed commit with an adverse shared pointer (%s)", async outcome => {
-    const dest = "icons/chains/record.webp";
-    const external = "https://outside.example/old.png";
-    store.seed("chains", "other", serve + dest);
-    if (outcome !== "missing") store.seed("chains", "record", external);
-    files.set(dest, "still viewed by other");
-    if (outcome === "deny grant") store.grant.status = "revoked";
-    if (outcome === "deny key") store.key.revocationRequestedAt = new Date();
-    if (outcome === "zero affected") store.controls.affectedRows = 0;
-    const commit = outcome === "rollback" || outcome === "commit" ? store.controls.commit = gate() : undefined;
+  it("uses the current pointer for cleanup when a chain icon is cleared during upload", async () => {
+    const png = "icons/chains/record.png";
+    store.seed("chains", "record", serve + png);
+    files.set(png, "published");
+    const storage = gate();
+    mocks.upload.mockImplementationOnce(async (bytes, key) => { await storage.wait(); return put(bytes, key); });
     const result = upload("chain", "webp");
-    if (commit) {
-      await commit.entered;
-      expectNoStorage();
-      expect(files.get(dest)).toBe("still viewed by other");
-      if (outcome === "rollback") commit.reject(new Error("Commit unconfirmed"));
-      else commit.release();
+    try {
+      await storage.entered;
+      expect(await call("chain_edit", { id: "record", data: { iconUrl: null } })).toMatchObject({
+        structuredContent: { data: { iconUrl: null } }
+      });
+    } finally {
+      storage.release();
     }
-    const response = await result;
-    expect(store.rows.get("chains/other")?.iconUrl).toBe(serve + dest);
-    if (outcome === "commit") {
-      expect(response).toMatchObject({ structuredContent: { data: { url: serve + dest } } });
-      expect(store.rows.get("chains/record")?.iconUrl).toBe(serve + dest);
-      expect(files.get(dest)).toBe("new bytes");
-      expect(mocks.remove.mock.calls.map(([key]) => key)).not.toContain(dest);
-      return;
-    }
-    expectError(response, /403|404|Commit unconfirmed/);
-    expect(store.rows.get("chains/record")?.iconUrl).toBe(outcome === "missing" ? undefined : external);
-    expect(files.get(dest)).toBe("still viewed by other");
-    expectNoStorage();
+    expect(await result).toMatchObject({ structuredContent: { data: { key: "icons/chains/record.webp" } } });
+    // The cleared PNG is a stale format. Only the current row's previous file carries a provider.
+    expect(mocks.remove).toHaveBeenCalledWith(png, undefined);
+    expect(files).toEqual(new Map([["icons/chains/record.webp", "new bytes"]]));
   });
 
   it.each([
@@ -314,35 +399,44 @@ describe("authorized icon publication", () => {
     mocks.session.mockResolvedValue({ user: { id: "admin", emailVerified: true } });
     store.seed("chains", "record", serve + base + "gif");
     files.set(base + "gif", "previous");
-    const publishing = gate();
+    const uploading = gate();
+    const firstCommit = gate();
     const cleaning = gate();
     const secondCommit = outcome === "rollback" ? gate() : undefined;
-    mocks.upload.mockImplementationOnce(async (bytes, key) => { await publishing.wait(); return put(bytes, key); });
+    mocks.upload.mockImplementationOnce(async (bytes, key) => { await uploading.wait(); return put(bytes, key); });
     mocks.remove.mockImplementation(async key => { if (key === base + "gif") await cleaning.wait(); remove(key); });
     const first = upload("chain", firstFormat, "first");
-    await publishing.entered;
+    await uploading.entered;
     const second = upload("chain", secondFormat, "second");
     try {
       await vi.waitFor(() => expect(store.events.filter(event => event.startsWith("icon-wait:"))).toHaveLength(2));
       expect(store.events.filter(event => event === "auth-lock:grant")).toHaveLength(1);
-      expect(store.rows.get("chains/record")?.iconUrl).toBe(serve + base + firstFormat);
-      const edit = await call("chain_edit", { id: "record", data: { name: "Metadata during publication" } });
-      expect(edit).toMatchObject({ structuredContent: { data: { iconUrl: serve + base + firstFormat } } });
+      expect(store.rows.get("chains/record")?.iconUrl).toBe(serve + base + "gif");
+      const edit = await call("chain_edit", { id: "record", data: { name: "Metadata during upload" } });
+      expect(edit).toMatchObject({ structuredContent: { data: { iconUrl: serve + base + "gif" } } });
       expectError(await call("chain_edit", { id: "record", data: { iconUrl: serve + base + "gif" } }), /iconUrl/);
-      publishing.release();
+      store.controls.commit = firstCommit;
+      uploading.release();
+      await firstCommit.entered;
+      expect(store.rows.get("chains/record")?.iconUrl).toBe(serve + base + "gif");
+      expect(files.get(base + firstFormat)).toBe("first");
+      expect(mocks.remove).not.toHaveBeenCalled();
+      firstCommit.release();
       await cleaning.entered;
       expect(mocks.upload).toHaveBeenCalledTimes(1);
       expect(store.events.filter(event => event.startsWith("icon-lock:"))).toHaveLength(1);
+      expect(store.events.filter(event => event === "auth-lock:grant")).toHaveLength(3); // Preflight, metadata edit, publication.
       if (outcome === "revoked") store.key.revocationRequestedAt = new Date();
       store.controls.commit = secondCommit;
     } finally {
-      publishing.release();
+      uploading.release();
+      firstCommit.release();
       cleaning.release();
     }
     expect((await first).isError).not.toBe(true);
     if (secondCommit) {
       await secondCommit.entered;
-      expect(mocks.upload).toHaveBeenCalledTimes(1);
+      expect(mocks.upload).toHaveBeenCalledTimes(2);
       secondCommit.reject(new Error("Rollback"));
     }
     const result = await second;
@@ -350,12 +444,14 @@ describe("authorized icon publication", () => {
     if (success) expect(result.isError).not.toBe(true);
     else {
       expectError(result, /403|Rollback/);
-      expect(mocks.upload).toHaveBeenCalledTimes(1);
+      expect(mocks.upload).toHaveBeenCalledTimes(outcome === "revoked" ? 1 : 2);
       expect(mocks.remove).toHaveBeenCalledTimes(5); // Only the first upload's five stale formats.
     }
     const active = base + (success ? secondFormat : firstFormat);
-    expect(files).toEqual(new Map([[active, success ? "second" : "first"]]));
-    expect(store.rows.get("chains/record")).toMatchObject({ name: "Metadata during publication", iconUrl: serve + active });
+    const remaining = new Map([[active, success ? "second" : "first"]]);
+    if (outcome === "rollback") remaining.set(base + secondFormat, "second");
+    expect(files).toEqual(remaining);
+    expect(store.rows.get("chains/record")).toMatchObject({ name: "Metadata during upload", iconUrl: serve + active });
     const old = { iconUrl: serve + base + (success ? firstFormat : "gif") };
     expect((await chainItem.PATCH(browser("/api/chains/record", "PATCH", old), params)).status).toBe(400);
     expectError(await call("chain_edit", { id: "record", data: old }), /iconUrl/);

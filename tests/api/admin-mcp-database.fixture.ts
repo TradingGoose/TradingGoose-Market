@@ -1,4 +1,4 @@
-import { getTableName, type SQL, type Table } from "drizzle-orm";
+import { getTableName, SQL, type Table } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { marketApiKeys } from "@tradinggoose/db/schema";
 
@@ -23,11 +23,19 @@ export function mockMarketDatabase() {
   const key = { id: "key", unkeyKeyId: "provider-key", keyClass: "private", adminGrantId: "grant", userId: "admin",
     usageOwnerId: "owner", revocationRequestedAt: null as Date | null, providerRevokedAt: null };
   const grant = { id: "grant", userId: "admin", status: "active" };
-  const controls = { commit: undefined as ReturnType<typeof gate> | undefined, failRead: false, affectedRows: 1 };
+  const controls = {
+    commit: undefined as ReturnType<typeof gate> | undefined,
+    lostCommitAck: undefined as "applied" | "unapplied" | undefined,
+    failRead: false, affectedRows: 1
+  };
   const tails = new Map<string, Promise<void>>();
-  const seed = (table: string, id: string, iconUrl: string | null = null) =>
-    rows.set(table + "/" + id, { id, iconUrl, name: "Original", base: "SYM", quote: null, primaryExchId: null,
-      marketId: null, assetClass: "stock", updatedAt: null, contractAddresses: [], secondaryExchDetails: [] });
+  function seed(table: string, id: string, iconUrl: string | null = null) {
+    const row = { id, iconUrl, name: "Original", base: "SYM", quote: null, primaryExchId: null,
+      marketId: null, assetClass: "stock", updatedAt: null, contractAddresses: [], secondaryExchDetails: [],
+      ...(table === "cryptos" || table === "listings" ? { logoMissing: true, logoCheckedAt: null } : {}) };
+    rows.set(table + "/" + id, row);
+    return row;
+  }
 
   function operations(pending: Rows = rows) {
     function rowAt(table: string, id: string) {
@@ -65,7 +73,11 @@ export function mockMarketDatabase() {
       const result = before && controls.affectedRows === 1 ? [before] : [];
       if (result.length && before) {
         events.push((values ? "update:" : "delete:") + table);
-        pending.set(table + "/" + id, values ? { ...before, ...values, updatedAt: null, logoCheckedAt: null } : null);
+        const fields = { ...values };
+        for (const stamp of ["updatedAt", "logoCheckedAt"]) {
+          if (fields[stamp] instanceof SQL) fields[stamp] = new Date();
+        }
+        pending.set(table + "/" + id, values ? { ...before, ...fields } : null);
       }
       return Object.assign(Promise.resolve(result), { returning: () => Promise.resolve(result) });
     }
@@ -107,20 +119,28 @@ export function mockMarketDatabase() {
     ...operations(),
     async transaction<T>(work: (tx: ReturnType<typeof operations>) => Promise<T>) {
       const pending: Rows = new Map();
+      let value: T;
       try {
-        const value = await work(operations(pending));
-        if (pending.size) {
-          const commit = controls.commit;
-          controls.commit = undefined;
-          if (commit) await commit.wait();
-          for (const [path, row] of pending) rows.set(path, row);
-          events.push("commit");
+        value = await work(operations(pending));
+        if (!pending.size) {
+          events.push("read-commit");
+          return value;
         }
-        return value;
+        const commit = controls.commit;
+        controls.commit = undefined;
+        if (commit) await commit.wait();
       } catch (error) {
         events.push("rollback");
         throw error;
       }
+      const lostAck = controls.lostCommitAck;
+      controls.lostCommitAck = undefined;
+      if (lostAck !== "unapplied") {
+        for (const [path, row] of pending) rows.set(path, row);
+      }
+      if (lostAck) throw new Error("Commit acknowledgement lost");
+      events.push("commit");
+      return value;
     }
   };
   const lockDb = {
