@@ -15,7 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { type FileWithPreview } from '@/hooks/use-file-upload'
 import { cn } from '@/lib/ui/utils'
 
-export type SearchableSelectOption = { value: string; label: string }
+export type SearchableSelectOption = { value: string; label: ReactNode }
 
 type EditDialogHeaderProps = {
   title: string
@@ -180,7 +180,7 @@ type SearchableSelectProps = {
   listClassName?: string
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  selectedLabel?: string
+  selectedLabel?: ReactNode
   shouldFilter?: boolean
   buttonProps?: Omit<ComponentPropsWithoutRef<typeof Button>, 'children' | 'onClick'>
 }
@@ -211,6 +211,7 @@ export function SearchableSelect({
   const selectedOption = options.find(option => option.value === value)
   const displayLabel = value ? selectedLabel ?? selectedOption?.label ?? value : placeholder
   const { className, variant, size, disabled: buttonDisabled, ...buttonRest } = buttonProps ?? {}
+  const descriptionId = typeof displayLabel !== 'string' && buttonRest.id ? `${buttonRest.id}-value` : undefined
   const isDisabled = disabled || buttonDisabled
 
   const handleSelect = (nextValue: string) => {
@@ -227,9 +228,10 @@ export function SearchableSelect({
           size={size}
           className={cn('w-full justify-between', className, buttonClassName)}
           disabled={isDisabled}
+          aria-describedby={descriptionId}
           {...buttonRest}
         >
-          <span className={cn('truncate', !value && 'text-muted-foreground')}>{displayLabel}</span>
+          <span id={descriptionId} className={cn('min-w-0 flex-1 truncate text-left', !value && 'text-muted-foreground')}>{displayLabel}</span>
           <ChevronsUpDownIcon className='ml-2 h-4 w-4 opacity-50' />
         </Button>
       </PopoverTrigger>
@@ -261,10 +263,10 @@ export function SearchableSelect({
               {options.map(option => (
                 <CommandItem
                   key={option.value}
-                  value={`${option.value} ${option.label}`}
+                  value={typeof option.label === 'string' ? `${option.value} ${option.label}` : option.value}
                   onSelect={() => handleSelect(option.value)}
                 >
-                  <span className='truncate'>{option.label}</span>
+                  <span className='min-w-0 flex-1 truncate'>{option.label}</span>
                   {value === option.value && <CheckIcon className='ml-auto h-4 w-4' />}
                 </CommandItem>
               ))}

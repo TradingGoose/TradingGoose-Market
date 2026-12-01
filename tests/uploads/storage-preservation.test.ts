@@ -189,7 +189,7 @@ describe("original Market storage consumers", () => {
       modules.push(...importedModules(storageConsumer));
     }
     expect(modules).toContain("@uploads/core/storage-client");
-    expect(callsIdentifier(storageConsumer, entityIcon ? "uploadFile" : "uploadFileWithKey")).toBe(true);
+    expect(callsIdentifier(storageConsumer, "uploadFileWithKey")).toBe(true);
     expect(
       modules.some(
         (module) =>

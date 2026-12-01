@@ -23,13 +23,13 @@ type CurrencyEditDialogProps = {
 type CurrencyFormState = {
   code: string
   name: string
-  iconUrl: string
+  iconUrl?: string | null
 }
 
 const createCurrencyFormState = (currency: CurrencyRow | null): CurrencyFormState => ({
   code: currency?.code ?? '',
   name: currency?.name ?? '',
-  iconUrl: currency?.iconUrl ?? ''
+  iconUrl: currency?.iconUrl ?? undefined
 })
 
 export function CurrencyEditDialog(props: CurrencyEditDialogProps) {
@@ -93,7 +93,7 @@ function CurrencyEditDialogContent({ currency, onOpenChange, onSave, mode = 'edi
 
   const handleAvatarChange = (fileWithPreview: FileWithPreview | null) => {
     if (!fileWithPreview) {
-      setFormState(prev => ({ ...prev, iconUrl: '' }))
+      setFormState(prev => ({ ...prev, iconUrl: null }))
       return
     }
     const rawFile = fileWithPreview.file
@@ -117,12 +117,10 @@ function CurrencyEditDialogContent({ currency, onOpenChange, onSave, mode = 'edi
     try {
       setSaving(true)
       setError(null)
-      const trimmedIconUrl = formState.iconUrl.trim()
-      const iconUrlPayload = trimmedIconUrl ? undefined : null
       const payload = {
         code: formState.code.trim(),
         name: formState.name.trim(),
-        iconUrl: iconUrlPayload
+        iconUrl: formState.iconUrl === null ? null : undefined
       }
 
       const response = isEdit
@@ -202,7 +200,7 @@ function CurrencyEditDialogContent({ currency, onOpenChange, onSave, mode = 'edi
 
           <EditDialogFooter
             onCancel={() => onOpenChange(false)}
-            submitDisabled={!isFormValid}
+            submitDisabled={!isFormValid || iconUploading}
             cancelDisabled={saving}
             loading={saving}
           />

@@ -23,13 +23,13 @@ type ChainEditDialogProps = {
 type ChainFormState = {
   code: string
   name: string
-  iconUrl: string
+  iconUrl?: string | null
 }
 
 const createChainFormState = (chain: ChainRow | null): ChainFormState => ({
   code: chain?.code ?? '',
   name: chain?.name ?? '',
-  iconUrl: chain?.iconUrl ?? ''
+  iconUrl: chain?.iconUrl ?? undefined
 })
 
 export function ChainEditDialog(props: ChainEditDialogProps) {
@@ -93,7 +93,7 @@ function ChainEditDialogContent({ chain, onOpenChange, onSave, mode = 'edit' }: 
 
   const handleAvatarChange = (fileWithPreview: FileWithPreview | null) => {
     if (!fileWithPreview) {
-      setFormState(prev => ({ ...prev, iconUrl: '' }))
+      setFormState(prev => ({ ...prev, iconUrl: null }))
       return
     }
     const rawFile = fileWithPreview.file
@@ -120,7 +120,7 @@ function ChainEditDialogContent({ chain, onOpenChange, onSave, mode = 'edit' }: 
       const payload = {
         code: formState.code.trim(),
         name: formState.name.trim(),
-        iconUrl: formState.iconUrl.trim() || null
+        iconUrl: formState.iconUrl === null ? null : undefined
       }
 
       const response = isEdit
@@ -200,7 +200,7 @@ function ChainEditDialogContent({ chain, onOpenChange, onSave, mode = 'edit' }: 
 
           <EditDialogFooter
             onCancel={() => onOpenChange(false)}
-            submitDisabled={!isFormValid}
+            submitDisabled={!isFormValid || iconUploading}
             cancelDisabled={saving}
             loading={saving}
           />

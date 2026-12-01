@@ -56,7 +56,7 @@ export default function AvatarUpload({
     }
     return `/api/files/serve/${trimmed.replace(/^\/+/, '')}`
   }, [defaultAvatar])
-  const previewUrl = currentFile?.preview || normalizedDefaultAvatar
+  const previewUrl = normalizedDefaultAvatar || currentFile?.preview
   const hasImage = !!previewUrl
 
   const handleRemove = () => {
@@ -103,6 +103,7 @@ export default function AvatarUpload({
         {/* Remove Button - only show when file is uploaded */}
         {hasImage && (
           <Button
+            type='button'
             size='icon'
             variant='destructive'
             onClick={handleRemove}

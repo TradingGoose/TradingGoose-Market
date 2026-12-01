@@ -14,12 +14,6 @@ const routePolicy = createSystemAdminRoutePolicy("/api/chains/[id]");
 
 type UpdateChainInput = z.infer<typeof updateChainSchema>;
 
-function normalizeNullable(value: UpdateChainInput[keyof UpdateChainInput]) {
-  if (value === undefined) return undefined;
-  if (value === "") return null;
-  return value as string | null;
-}
-
 export async function PATCH(
   request: Request,
   { params }: { params: { id: string } | Promise<{ id: string }> }
@@ -44,7 +38,7 @@ export async function PATCH(
   const updateData: Record<string, unknown> = {};
   if (payload.code !== undefined) updateData.code = payload.code.trim().toUpperCase();
   if (payload.name !== undefined) updateData.name = payload.name.trim();
-  if (payload.iconUrl !== undefined) updateData.iconUrl = normalizeNullable(payload.iconUrl);
+  if (payload.iconUrl !== undefined) updateData.iconUrl = null;
 
   if (Object.keys(updateData).length === 0) {
     return NextResponse.json({ error: "No valid fields to update." }, { status: 400 });

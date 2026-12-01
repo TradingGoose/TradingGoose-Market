@@ -25,6 +25,10 @@ export type MarketHourRow = {
   listingId: string | null;
   listingBase: string | null;
   listingName: string | null;
+  listingQuote: string | null;
+  listingPrimaryMicCode: string | null;
+  listingAssetClass: string | null;
+  listingIconUrl: string | null;
   timeZoneId: string;
   timeZoneName: string | null;
   timeZoneOffset: string | null;
@@ -148,6 +152,10 @@ export async function fetchMarketHoursFromDb(query: MarketHoursQuery, db = requi
       mh.listing_id AS "listingId",
       l.base AS "listingBase",
       l.name AS "listingName",
+      cq.code AS "listingQuote",
+      pm.mic AS "listingPrimaryMicCode",
+      l.asset_class AS "listingAssetClass",
+      l.icon_url AS "listingIconUrl",
       mh.time_zone_id AS "timeZoneId",
       tz.name AS "timeZoneName",
       tz.offset AS "timeZoneOffset",
@@ -167,6 +175,8 @@ export async function fetchMarketHoursFromDb(query: MarketHoursQuery, db = requi
     LEFT JOIN countries c ON c.id = mh.country_id
     LEFT JOIN markets mk ON mk.id = mh.market_id
     LEFT JOIN listings l ON l.id = mh.listing_id
+    LEFT JOIN currencies cq ON cq.id = l.quote
+    LEFT JOIN exchanges pm ON pm.id = l.primary_exch_id
     LEFT JOIN markets lm ON lm.id = l.market_id
     LEFT JOIN cities ct_mk ON ct_mk.id = mk.city_id
     LEFT JOIN cities ct_lm ON ct_lm.id = lm.city_id

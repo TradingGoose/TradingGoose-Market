@@ -1,15 +1,29 @@
 import { sql } from "drizzle-orm";
 import {
+  createMarketDatabase,
   marketHours,
   type MarketDatabase,
   type MarketTransaction
 } from "@tradinggoose/db";
+import { getMarketRuntimeConfig } from "@/lib/environment";
 import { requireDatabase } from "@/lib/db/runtime";
 import { withEntityTransaction } from "@/lib/db/entity";
 
 const BILLING_SUBJECT_LOCK_NAMESPACE = 1_847_001;
 const ADMIN_GRANT_LOCK_NAMESPACE = 1_847_002;
 const API_KEY_LOCK_NAMESPACE = 1_847_003;
+const ICON_STORAGE_LOCK_NAMESPACE = 1_847_004;
+
+let iconLockDatabase: MarketDatabase | undefined;
+
+export function withIconStorageLock<T>(entity: string, id: string, work: () => Promise<T>): Promise<T> {
+  // The icon lock spans storage and the real commit. Its connections must not exhaust the writer pool.
+  iconLockDatabase ??= createMarketDatabase(getMarketRuntimeConfig().databaseUrl);
+  return iconLockDatabase.transaction(async tx => {
+    await acquireLock(tx, ICON_STORAGE_LOCK_NAMESPACE, `${entity}/${id}`);
+    return work();
+  });
+}
 
 export type MarketLockCallback<T> = (transaction: MarketTransaction) => Promise<T>;
 

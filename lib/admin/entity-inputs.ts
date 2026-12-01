@@ -6,10 +6,12 @@ export function patchSchema<Shape extends z.ZodRawShape>(schema: z.ZodObject<Sha
   });
 }
 
+const clearIcon = z.literal("", { errorMap: () => ({ message: "iconUrl can only be set via the upload endpoint." }) }).nullable().optional();
+
 export const createChainSchema = z.object({
   code: z.string().trim().min(1).max(16),
   name: z.string().trim().min(1).max(255),
-  iconUrl: z.union([z.string().url().trim(), z.literal(""), z.null()]).optional()
+  iconUrl: clearIcon
 });
 
 export const updateChainSchema = patchSchema(createChainSchema);
@@ -39,7 +41,7 @@ export const createCryptoSchema = z.object({
   name: z.string().trim().min(1).max(255),
   contractAddresses: z.array(contractAddressSchema).min(1),
   active: z.boolean().optional(),
-  iconUrl: z.union([z.string().url().trim(), z.literal(""), z.null()]).optional()
+  iconUrl: clearIcon
 });
 
 export const updateCryptoSchema = patchSchema(createCryptoSchema);
@@ -64,13 +66,6 @@ export const createExchangeSchema = z.object({
 
 export const updateExchangeSchema = patchSchema(createExchangeSchema);
 
-const iconUrlSchema = z.union([
-  z.string().trim().url(),
-  z.string().trim().regex(/^\/|^api\/files\/serve\/|^icons\//i),
-  z.literal(""),
-  z.null()
-]);
-
 export const createListingSchema = z.object({
   base: z.string().trim().min(1).max(64),
   quote: z.union([z.string().trim().max(32), z.literal(""), z.null()]).optional(),
@@ -82,7 +77,7 @@ export const createListingSchema = z.object({
   assetClass: z
     .enum(["stock", "etf", "indice", "mutualfund", "future"])
     .optional(),
-  iconUrl: iconUrlSchema.optional()
+  iconUrl: clearIcon
 });
 
 export const updateListingSchema = patchSchema(createListingSchema);

@@ -31,7 +31,7 @@ type CryptoFormState = {
     address: string
     contractType: string
   }[]
-  iconUrl: string
+  iconUrl?: string | null
 }
 
 const createCryptoFormState = (crypto: CryptoRow | null): CryptoFormState => {
@@ -49,7 +49,7 @@ const createCryptoFormState = (crypto: CryptoRow | null): CryptoFormState => {
             contractType: contract.contractType ?? ''
           }))
         : [{ chainId: '', address: '', contractType: '' }],
-    iconUrl: crypto?.iconUrl ?? ''
+    iconUrl: crypto?.iconUrl ?? undefined
   }
 }
 
@@ -167,7 +167,7 @@ function CryptoEditDialogContent({ crypto, open, onOpenChange, onSave, mode = 'e
 
   const handleAvatarChange = (fileWithPreview: FileWithPreview | null) => {
     if (!fileWithPreview) {
-      setFormState(prev => ({ ...prev, iconUrl: '' }))
+      setFormState(prev => ({ ...prev, iconUrl: null }))
       return
     }
     const rawFile = fileWithPreview.file
@@ -201,8 +201,6 @@ function CryptoEditDialogContent({ crypto, open, onOpenChange, onSave, mode = 'e
     try {
       setSaving(true)
       setError(null)
-      const trimmedIconUrl = formState.iconUrl.trim()
-      const iconUrlPayload = trimmedIconUrl ? undefined : null
       const contracts = formState.contractAddresses.map(contract => ({
         chainId: contract.chainId.trim(),
         address: contract.address.trim(),
@@ -220,7 +218,7 @@ function CryptoEditDialogContent({ crypto, open, onOpenChange, onSave, mode = 'e
         name: formState.name.trim(),
         active: formState.active,
         contractAddresses: Array.from(contractKeyed.values()),
-        iconUrl: iconUrlPayload
+        iconUrl: formState.iconUrl === null ? null : undefined
       }
 
       const response = isEdit
@@ -422,7 +420,7 @@ function CryptoEditDialogContent({ crypto, open, onOpenChange, onSave, mode = 'e
 
           <EditDialogFooter
             onCancel={() => onOpenChange(false)}
-            submitDisabled={!isFormValid}
+            submitDisabled={!isFormValid || iconUploading}
             cancelDisabled={saving}
             loading={saving}
           />

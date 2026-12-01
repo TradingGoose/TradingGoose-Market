@@ -23,7 +23,7 @@ type CountryEditDialogProps = {
 type CountryFormState = {
   code: string
   name: string
-  iconUrl: string | null
+  iconUrl?: string | null
 }
 
 type CountryEditDialogContentProps = CountryEditDialogProps & {
@@ -36,7 +36,7 @@ type CountryEditDialogContentProps = CountryEditDialogProps & {
 const createCountryFormState = (country: CountryRow | null): CountryFormState => ({
   code: country?.code ?? '',
   name: country?.name ?? '',
-  iconUrl: country?.iconUrl ?? null
+  iconUrl: country?.iconUrl ?? undefined
 })
 
 export function CountryEditDialog(props: CountryEditDialogProps) {
@@ -138,11 +138,10 @@ function CountryEditDialogContent({
     try {
       setSaving(true)
       setError(null)
-      const iconUrlPayload = formState.iconUrl ? undefined : null
       const payload = {
         code: formState.code.trim(),
         name: formState.name.trim(),
-        iconUrl: iconUrlPayload
+        iconUrl: formState.iconUrl === null ? null : undefined
       }
 
       const response = isEdit
@@ -226,7 +225,7 @@ function CountryEditDialogContent({
 
           <EditDialogFooter
             onCancel={() => onOpenChange(false)}
-            submitDisabled={!isFormValid}
+            submitDisabled={!isFormValid || iconUploading}
             cancelDisabled={saving}
             loading={saving}
           />

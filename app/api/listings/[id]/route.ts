@@ -5,7 +5,7 @@ import { updateListingSchema } from "@/lib/admin/entity-inputs";
 
 import { schema, type MarketTransaction } from "@tradinggoose/db";
 import { withEntityTransaction } from "@/lib/db/entity";
-import { withMarketHoursWriteLock } from "@/lib/db/locks";
+import { withIconStorageLock, withMarketHoursWriteLock } from "@/lib/db/locks";
 import { AccessResponseError } from "@/lib/market-api/core/access";
 
 import { cleanupIcon } from "@/lib/admin/entity-icons";
@@ -53,11 +53,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  try {
+  const save = async () => {
     const updated = await withEntityTransaction(tx => updateListing(tx, listingId, payload));
     if (updated instanceof Response) return updated;
-    if (updated.removedIcon) await cleanupIcon(updated.removedIcon);
+    if (updated.removedIcon) await cleanupIcon("listing", listingId, updated.removedIcon);
     return NextResponse.json({ data: updated.listing });
+  };
+  try {
+    return payload.iconUrl === undefined ? await save() : await withIconStorageLock("listing", listingId, save);
   } catch (error) {
     if (error instanceof AccessResponseError) return error.response;
     const code = extractPgErrorCode(error);
@@ -200,19 +203,20 @@ export async function DELETE(
   }
 
   try {
-    const [deleted] = await withMarketHoursWriteLock(tx =>
-      tx.delete(schema.listings).where(eq(schema.listings.id, listingId)).returning({ iconUrl: schema.listings.iconUrl })
-    );
-    if (!deleted) return NextResponse.json({ error: "Listing not found." }, { status: 404 });
-    if (deleted.iconUrl) await cleanupIcon(deleted.iconUrl);
+    return await withIconStorageLock("listing", listingId, async () => {
+      const [deleted] = await withMarketHoursWriteLock(tx =>
+        tx.delete(schema.listings).where(eq(schema.listings.id, listingId)).returning({ iconUrl: schema.listings.iconUrl })
+      );
+      if (!deleted) return NextResponse.json({ error: "Listing not found." }, { status: 404 });
+      if (deleted.iconUrl) await cleanupIcon("listing", listingId, deleted.iconUrl);
+      return NextResponse.json({ data: { id: listingId } });
+    });
   } catch (error) {
     if (error instanceof AccessResponseError) return error.response;
     const message = error instanceof Error ? error.message : "Failed to delete listing.";
     console.error("[listings:delete] API error:", message);
     return NextResponse.json({ error: "Failed to delete listing." }, { status: 500 });
   }
-
-  return NextResponse.json({ data: { id: listingId } });
 }
 
 export const OPTIONS = routePolicy.options;

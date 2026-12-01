@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { PlusIcon, Trash2Icon } from 'lucide-react'
 import { DateLocalizer, momentLocalizer } from 'react-big-calendar'
 import moment from 'moment'
 
-import { EditDialogFooter, EditDialogHeader, FormError, SearchableSelect } from '@/components/edit-dialog'
+import { EditDialogFooter, EditDialogHeader, FormError, SearchableSelect, type SearchableSelectOption } from '@/components/edit-dialog'
+import { ListingCard } from '@/components/listing-card'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -21,17 +22,18 @@ import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import ShadcnBigCalendar from '@/components/shadcn-big-calendar/shadcn-big-calendar'
 import type { MarketHourRow } from './types'
+import type { ListingRow } from '@/app/admin/listings/components/types'
 import { assetClassSchema, exceptionDateFormat, sessionRangeMessage, sessionSchema, sessionStateSchema, weekdayKeys, type Schedule } from '@/app/api/market-hours/input'
 
 type Day = typeof weekdayKeys[number]
 type SessionEntry = Schedule['sessions'][Day][number] & { id: string; day: Day }
 type DatedEntry = { id: string; date: string }
-type OptionRow = { id: string; name: string | null; code?: string; mic?: string; base?: string; offset?: string }
+type OptionRow = { id: string; name: string | null; code?: string; mic?: string; offset?: string }
 type TargetSelectProps = {
   label: string
   resource: 'countries' | 'markets' | 'exchanges' | 'listings' | 'time-zones'
   value: string
-  initialLabel: string
+  initialLabel: ReactNode
   onChange: (id: string) => void
 }
 
@@ -41,7 +43,7 @@ function targetLabel(code?: string | null, name?: string | null, offset?: string
 }
 
 function TargetSelect({ label, resource, value, initialLabel, onChange }: TargetSelectProps) {
-  const [options, setOptions] = useState<{ value: string; label: string }[]>([])
+  const [options, setOptions] = useState<SearchableSelectOption[]>([])
   const [selectedLabel, setSelectedLabel] = useState(initialLabel)
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
@@ -57,10 +59,11 @@ function TargetSelect({ label, resource, value, initialLabel, onChange }: Target
       try {
         const response = await fetch(`/api/${resource}?${params}`, { signal: controller.signal })
         if (!response.ok) throw new Error(`Unable to load ${resource}.`)
-        const { data }: { data: OptionRow[] } = await response.json()
-        setOptions(data.map(row => ({
-          value: row.id, label: targetLabel(row.code ?? row.mic ?? row.base, row.name, row.offset) || row.id
-        })))
+        const { data } = await response.json()
+        if (controller.signal.aborted) return
+        setOptions(resource === 'listings'
+          ? data.map((listing: ListingRow) => ({ value: listing.id, label: <ListingCard listing={listing} /> }))
+          : data.map((row: OptionRow) => ({ value: row.id, label: targetLabel(row.code ?? row.mic, row.name, row.offset) || row.id })))
       } catch {
         if (!controller.signal.aborted) {
           setOptions([])
@@ -85,7 +88,8 @@ function TargetSelect({ label, resource, value, initialLabel, onChange }: Target
           onChange(id)
         }}
         onSearchChange={setSearch} loading={loading} emptyMessage={error || 'No results.'}
-        placeholder={`Select ${label.toLowerCase()}`} buttonProps={{ id: resource }} />
+        placeholder={`Select ${label.toLowerCase()}`} buttonProps={{ id: resource }}
+        buttonClassName={resource === 'listings' && value ? 'h-auto min-h-10 py-1.5' : undefined} />
     </div>
   )
 }
@@ -243,7 +247,10 @@ export function MarketHoursEditDialog({ row, onClose, onSave }: MarketHoursEditD
                   onChange={assetClass => setFormState(prev => ({ ...prev, assetClass }))} />
               </div>
               <TargetSelect label='Listing' resource='listings' value={formState.listingId}
-                initialLabel={targetLabel(row?.listingBase, row?.listingName)}
+                initialLabel={row?.listingBase && row.listingAssetClass ? <ListingCard listing={{
+                  base: row.listingBase, quote: row.listingQuote, name: row.listingName, iconUrl: row.listingIconUrl,
+                  assetClass: row.listingAssetClass, primaryMicCode: row.listingPrimaryMicCode
+                }} /> : 'Listing unavailable'}
                 onChange={listingId => setFormState(prev => ({ ...prev, listingId }))} />
               <TargetSelect label='Time zone' resource='time-zones' value={formState.timeZoneId}
                 initialLabel={targetLabel(null, row?.timeZoneName, row?.timeZoneOffset)}

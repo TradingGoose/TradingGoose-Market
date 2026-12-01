@@ -7,7 +7,7 @@ import { schema } from "@tradinggoose/db";
 import { requireEntityDatabase } from "@/lib/db/entity";
 
 import { fetchChainsFromDb, type ChainsQuery } from "./lib";
-import { parsePositiveInt, normalizeNullableString } from "@/lib/api-utils";
+import { parsePositiveInt } from "@/lib/api-utils";
 import { createSystemAdminRoutePolicy } from "@/lib/market-api/core/entity-route";
 
 
@@ -96,13 +96,12 @@ export async function POST(request: Request) {
 
   const code = payload.code.trim().toUpperCase();
   const name = payload.name.trim();
-  const iconUrl = normalizeNullableString(payload.iconUrl) ?? null;
 
   let newId: string | null = null;
   try {
     const result = await requireEntityDatabase()
       .insert(schema.chains)
-      .values({ code, name, iconUrl })
+      .values({ code, name })
       .returning({ id: schema.chains.id });
 
     newId = result[0]?.id ?? null;
